@@ -3,10 +3,16 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "bin": {
+    "flakeguard": "dist/cli/index.js"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "pretest": "npm run --silent build",
     "test": "vitest run",
-    "build": "tsc -p tsconfig.build.json"
+    "build": "tsc -p tsconfig.build.json",
+    "precli": "npm run --silent build",
+    "cli": "node dist/cli/index.js"
   },
   "dependencies": {
     "css-what": "^7.0.0",

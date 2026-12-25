@@ -1,0 +1,160 @@
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { auditSelector, triageReport } from "../src/core/index.js";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+const entry = manifest.bin.flakeguard;
+const before = "fixtures/checkout.before.html";
+const after = "fixtures/checkout.after.html";
+const snapshot = (path: string) => readFileSync(new URL("../" + path, import.meta.url), "utf8");
+
+function run(args: string[], input = "") {
+  const result = spawnSync(process.execPath, [entry, ...args], {
+    cwd: root, input, encoding: "utf8", timeout: 10000,
+  });
+  if (result.error) throw result.error;
+  expect(result.signal).toBeNull();
+  return result;
+}
+
+describe("compiled flakeguard executable", () => {
+  it("exposes the npm bin and usage", () => {
+    expect(snapshot(entry).startsWith("#!/usr/bin/env node")).toBe(true);
+    const help = run(["--help"]);
+    expect(help.status).toBe(0);
+    for (const command of ["audit", "triage", "gate"]) expect(help.stdout).toContain("flakeguard " + command);
+  });
+
+  it("prints selector health, factors and copyable locators", () => {
+    const { status, stdout, stderr } = run(["audit", "--html", after, "--kind", "role",
+      "--selector", "button", "--name", "Pay now"]);
+    expect(status).toBe(0);
+    expect(stderr).toBe("");
+    expect(stdout).toContain("score 95/100  matches 1");
+    expect(stdout).toContain("+10 1 matching elements");
+    expect(stdout).toContain('[data-testid="pay"]');
+    expect(stdout).toContain("page.locator(");
+    expect(stdout).toContain("By.cssSelector(");
+  });
+
+  it("matches core JSON when a unique old XPath now points to a different element", () => {
+    const path = "/html/body/main/div[2]/button";
+    const { status, stdout, stderr } = run(["audit", "--html", before, "--selector", path,
+      "--updated-html", after, "--json"]);
+    expect(status).toBe(0);
+    expect(stderr).toBe("");
+    const output = JSON.parse(stdout);
+    expect(output).toEqual(auditSelector({
+      html: snapshot(before), updatedHtml: snapshot(after), selector: { kind: "xpath", value: path },
+    }));
+    expect(output.value).toMatchObject({ status: "healed", verified: { score: 100 } });
+  });
+
+  it("withholds a repair when stdin supplies two equally likely targets", () => {
+    const result = run(["audit", "--selector", ".pay_a71cf", "--html", before, "--updated-html", "-"],
+      "<button>Pay now</button><button>Pay&nbsp;now</button>");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("ambiguous");
+    expect(result.stdout).toContain("No verified repair.");
+    expect(result.stdout).not.toContain("page.locator");
+  });
+
+  it.each([
+    ["playwright-json", "fixtures/playwright.json"],
+    ["junit-xml", "fixtures/junit.xml"],
+  ] as const)("returns the full %s summary without failing for unresolved tests", (format, path) => {
+    const result = run(["triage", "--report", path, "--format", format, "--json"]);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+    const output = JSON.parse(result.stdout);
+    expect(output).toEqual(triageReport({ format, content: snapshot(path) }));
+    expect(output.value.counts).toMatchObject({ flaky: 1, unresolved: 1 });
+  });
+
+  it("prints attempt history and cause hints from stdin", () => {
+    const result = run(["triage", "--report", "-", "--format", "junit-xml"], snapshot("fixtures/junit.xml"));
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("total 4");
+    expect(result.stdout).toContain("flaky  submit order");
+    expect(result.stdout).toContain("hint assertion");
+    expect(result.stdout).toContain("#1 passed  125 ms");
+  });
+
+  it("keeps warning diagnostics off JSON stdout for an empty suite", () => {
+    const result = run(["triage", "--report", "-", "--format", "playwright-json", "--json"], '{"suites":[]}');
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).value.total).toBe(0);
+    expect(result.stderr).toContain("NO_TESTS");
+  });
+});
+
+describe("gate exit policy", () => {
+  const page = '<input placeholder="Find" title="Search">';
+  const gate = ["gate", "--html", "-", "--selector"];
+  it("passes at the inclusive default and rejects the score immediately below it", () => {
+    const pass = run([...gate, '[placeholder="Find"]'], page);
+    expect(pass.status).toBe(0);
+    expect(pass.stdout).toContain("Gate PASS");
+    const fail = run([...gate, '[title="Search"]'], page);
+    expect(fail.status).toBe(1);
+    expect(fail.stdout).toContain("Gate FAIL");
+    expect(fail.stdout).toContain("minimum 70");
+    expect(fail.stdout).toContain("score 69/100  matches 1");
+    expect(run([...gate, '[title="Search"]', "--min-score", "69"], page).status).toBe(0);
+  });
+
+  it("rejects both duplicate and absent matches even at a zero threshold", () => {
+    const result = run([...gate, "input", "--selector", "button", "--min-score", "0", "--json"], page + page);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("inputs[1].selector");
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      exitCode: 1, minScore: 0, audits: [{ value: { matchCount: 2 } }, { value: { matchCount: 0 } }],
+    });
+  });
+
+  it("pairs snapshots by order and preserves input errors over policy failures", () => {
+    const result = run(["gate", "--html", before, "--selector", ".pay_a71cf",
+      "--html", before, "--selector", "[", "--html", after, "--selector", '[data-testid="pay"]', "--json"]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("INVALID_SELECTOR inputs[1].selector");
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      exitCode: 2, audits: [{ value: { score: 15 } }, { ok: false }, { value: { score: 100 } }],
+    });
+  });
+});
+
+describe("invalid CLI inputs", () => {
+  it.each([
+    [["triage", "--format", "playwright-json", "--report", "-"], "{", "PARSE_ERROR"],
+    [["triage", "--format", "junit-xml", "--report", "-"], "<testsuite>", "PARSE_ERROR"],
+    [["triage", "--format", "junit-xml", "--report", "-"], "", "EMPTY_INPUT"],
+    [["audit", "--html", before, "--selector", "button["], "", "INVALID_SELECTOR"],
+    [["gate", "--html", before, "--selector", "button", "--min-score", "101"], "", "INVALID_CONFIG"],
+    [["gate", "--html", before, "--selector", "button", "--min-score", "1.5"], "", "INVALID_ARGUMENT"],
+    [["audit", "--html", "fixtures/missing.html", "--selector", "button"], "", "ENOENT"],
+  ] as const)("returns JSON diagnostics and exit 2 for %j", (args, input, code) => {
+    const result = run([...args, "--json"], input);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(code);
+    expect(JSON.parse(result.stdout).diagnostics[0].code).toBe(code);
+    expect(result.stderr).not.toContain("    at ");
+  });
+
+  it.each([
+    ["bad-command"], ["gate"], ["gate", "--html", before, "--selector", "button", "--updated-html", after],
+    ["audit", "--html", before, "--selector", "button", "--selector", "input"],
+    ["audit", "--html", "-", "--updated-html", "-", "--selector", "button"],
+    ["audit", "--html", before, "--kind", "role", "--selector", "button"],
+    ["triage", "--format", "csv", "--report", "-"],
+    ["gate", "--html", before, "--html", after, "--selector", "button"],
+    ["gate", "--html", before, "--selector", "button", "--min-scor", "80"],
+  ])("rejects invalid command arguments for %s", (...args) => {
+    const result = run(args);
+    expect(result.status).toBe(2);
+    expect(result.stderr.trim()).not.toBe("");
+    expect(result.stdout).toBe("");
+  });
+});

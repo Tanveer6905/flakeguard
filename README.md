@@ -1,1 +1,29 @@
 ﻿# FlakeGuard
+
+FlakeGuard checks selector stability against saved HTML and summarizes Playwright JSON and JUnit XML reports locally.
+
+## CLI
+
+Run `npm ci` to install dependencies. The npm script builds the CLI before each run. Use `--silent` to keep npm messages out of JSON output.
+
+```sh
+npm run --silent cli -- --help
+npm run --silent cli -- audit --html fixtures/checkout.before.html --selector .pay_a71cf --updated-html fixtures/checkout.after.html
+npm run --silent cli -- triage --format playwright-json --report fixtures/playwright.json --json
+npm run --silent cli -- triage --format junit-xml --report fixtures/junit.xml
+npm run --silent cli -- gate --html fixtures/checkout.after.html --kind testId --selector pay --min-score 70
+```
+
+For repeated runs, build once with `npm run build` and invoke `node dist/cli/index.js` or `npm exec --offline -- flakeguard`. Use `-` in place of one file path to read UTF-8 input from stdin.
+
+- **Audit** checks one selector. Add `--updated-html` to compare snapshots and see whether a repair could be verified. CSS is the default. Paths beginning with `/` use XPath. Set `--kind` to `css`, `xpath`, `testId`, `label`, `placeholder`, or `role`. Role queries also require a name, for example `--kind role --selector button --name "Pay now"`.
+- **Triage** preserves separate attempts and reports likely causes. A valid report exits successfully even if it contains failures.
+- **Gate** checks every selector against an inclusive minimum score of 70 by default. Repeat `--selector` for a batch. Supply one shared `--html` file or repeat `--html` once per selector in matching order. A supplied `--kind` applies to the batch.
+
+All commands accept `--json` to write a single structured result to stdout. Diagnostics also go to stderr.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Successful audit or triage, or every gate check passed |
+| 1 | At least one gate selector scored below the minimum or matched zero or multiple elements |
+| 2 | Invalid input or execution error, including any invalid selector in a gate batch |
