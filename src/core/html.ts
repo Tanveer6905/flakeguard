@@ -1,6 +1,7 @@
 import { parse, type DefaultTreeAdapterMap } from "parse5";
 import type { Diagnostic } from "./types.js";
 import { nonempty, reject } from "./diagnostics.js";
+import { checkSize, complexity } from "./limits.js";
 import { stable } from "./scoring.js";
 
 type Element = DefaultTreeAdapterMap["element"];
@@ -10,11 +11,14 @@ export interface NodeInfo {
   parent?: NodeInfo;
   position: number;
   tag: string;
+  html: boolean;
   attr: (key: string) => string;
   has: (key: string) => boolean;
   role: string;
   name: string;
   label: string;
+  uniqueId: string;
+  stableTestId: string;
   ancestorId: string;
 }
 
@@ -55,41 +59,53 @@ function text(element: Element): string {
 }
 
 export function snapshot(html: string, field: string, warnings: Diagnostic[]): NodeInfo[] {
+  checkSize(html, "html", field);
   if (!nonempty(html)) reject(field, "EMPTY_INPUT", "Supply an HTML snapshot.");
+  function warn(issue: Diagnostic) {
+    if (warnings.length >= 1000) complexity(field);
+    warnings.push(issue);
+  }
   const document = parse(html.replace(/^\uFEFF/, ""), {
     sourceCodeLocationInfo: true,
     onParseError(error) {
-      if (error.code !== "missing-doctype") warnings.push({
+      if (error.code !== "missing-doctype") warn({
         field, code: "HTML_RECOVERY", message: error.code, line: error.startLine, column: error.startCol,
       });
     },
   });
   const nodes: NodeInfo[] = [];
   const elements: Element[] = [];
-  const ids = new Map<string, NodeInfo>();
-  const stack: { element: Element; parent?: NodeInfo; position: number }[] = [];
-  function enqueue(children: Element["childNodes"], parent?: NodeInfo) {
+  const ids = new Map<string, NodeInfo | null>();
+  const stack: { element: Element; parent?: NodeInfo; position: number; depth: number }[] = [];
+  function enqueue(children: Element["childNodes"], parent?: NodeInfo, depth = 1) {
     const items = children.filter((c): c is Element => "tagName" in c);
-    for (let i = items.length - 1; i >= 0; i--) stack.push({ element: items[i], parent, position: i + 1 });
+    if (items.length && (depth > 256 || nodes.length + stack.length + items.length > 20000)) complexity(field);
+    for (let i = items.length - 1; i >= 0; i--) stack.push({ element: items[i], parent, position: i + 1, depth });
   }
   enqueue(document.childNodes);
   while (stack.length) {
-    const { element, parent, position } = stack.pop()!;
+    const { element, parent, position, depth } = stack.pop()!;
     const attrs = new Map(element.attrs.map(a => [a.name, a.value]));
     const attr = (key: string) => attrs.get(key) ?? "";
-    const parentId = parent?.attr("data-testid") ?? "";
     const node: NodeInfo = {
       index: nodes.length, parent, position, tag: element.tagName, attr, has: key => attrs.has(key),
+      html: element.namespaceURI === "http://www.w3.org/1999/xhtml",
       role: roleOf(element, attr), name: "", label: "",
-      ancestorId: stable(parentId) ? parentId : parent?.ancestorId ?? "",
+      uniqueId: "",
+      stableTestId: stable(attr("data-testid")) ? attr("data-testid") : "",
+      ancestorId: parent?.stableTestId || parent?.ancestorId || "",
     };
     nodes.push(node);
     elements.push(element);
-    if (attr("id") && !ids.has(attr("id"))) ids.set(attr("id"), node);
-    if (node.tag === "iframe" || node.tag === "frame" || attrs.has("shadowrootmode")) {
-      warnings.push({ field, code: "LIGHT_DOM_ONLY", message: "Frame and shadow content is unavailable." });
+    const id = attr("id");
+    if (id) {
+      if (ids.get(id)) warn({ field, code: "DUPLICATE_ID", message: "Ambiguous ID reference: " + id });
+      ids.set(id, ids.has(id) ? null : node);
     }
-    enqueue(element.childNodes, node);
+    if (node.tag === "iframe" || node.tag === "frame" || attrs.has("shadowrootmode")) {
+      warn({ field, code: "LIGHT_DOM_ONLY", message: "Frame and shadow content is unavailable." });
+    }
+    enqueue(element.childNodes, node, depth + 1);
   }
   if (!elements.some(el => el.sourceCodeLocation?.startTag)) {
     reject(field, "INVALID_HTML", "No usable HTML elements found.");
@@ -100,10 +116,20 @@ export function snapshot(html: string, field: string, warnings: Diagnostic[]): N
   const labelable = (node: NodeInfo) => controls.has(node.tag)
     && !(node.tag === "input" && node.attr("type").toLowerCase() === "hidden");
   for (const control of nodes) {
+    if (ids.get(control.attr("id")) === control) control.uniqueId = control.attr("id");
     if (!labelable(control)) continue;
     for (let p = control.parent; p; p = p.parent) {
       if (p.tag === "label" && !wrapped.has(p)) wrapped.set(p, control);
     }
+  }
+  const references = new Map<NodeInfo, string>();
+  let textBudget = 4 * 1024 ** 2;
+  function nameText(node: NodeInfo) {
+    const value = references.get(node) ?? text(elements[node.index]);
+    references.set(node, value);
+    textBudget -= value.length + 1;
+    if (textBudget < 0) complexity(field);
+    return value;
   }
   const labels = new Map<NodeInfo, string[]>();
   for (const node of nodes) {
@@ -111,23 +137,23 @@ export function snapshot(html: string, field: string, warnings: Diagnostic[]): N
     const control = node.has("for") ? ids.get(node.attr("for")) : wrapped.get(node);
     if (control && labelable(control)) {
       const parts = labels.get(control) ?? [];
-      parts.push(text(elements[node.index]));
+      parts.push(nameText(node));
       labels.set(control, parts);
     } else if (node.has("for")) {
-      warnings.push({ field, code: "UNRESOLVED_REFERENCE", message: "Label target not found." });
+      warn({ field, code: "UNRESOLVED_REFERENCE", message: "Label target not found." });
     }
   }
   for (const node of nodes) {
     const refs = node.attr("aria-labelledby").split(/\s+/).filter(Boolean);
     const names = refs.map(ref => {
       const match = ids.get(ref);
-      if (match) return text(elements[match.index]);
-      warnings.push({ field, code: "UNRESOLVED_REFERENCE", message: "Missing aria-labelledby target: " + ref });
+      if (match) return nameText(match);
+      if (match === undefined) warn({ field, code: "UNRESOLVED_REFERENCE", message: "Missing aria-labelledby target: " + ref });
       return "";
     });
     node.label = normalize(labels.get(node)?.join(" ") ?? "");
     node.name = normalize(names.join(" ")) || normalize(node.attr("aria-label")) || node.label
-      || (["button", "link"].includes(node.role) ? text(elements[node.index]) : "");
+      || (["button", "link"].includes(node.role) ? nameText(node) : "");
   }
   return nodes;
 }

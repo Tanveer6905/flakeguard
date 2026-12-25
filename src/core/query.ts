@@ -1,5 +1,6 @@
 import { parse } from "css-what";
 import { nonempty, reject } from "./diagnostics.js";
+import { checkSize } from "./limits.js";
 import { normalize, type NodeInfo } from "./html.js";
 import { type Features, type Signal } from "./scoring.js";
 import type { Locator } from "./types.js";
@@ -22,8 +23,15 @@ function unsupported(): never {
   reject("selector", "UNSUPPORTED_SELECTOR", "Selector outside the supported light DOM subset.");
 }
 
-function attribute(step: Step, key: string, value: string, token = false) {
+function attribute(step: Step, key: string, value: string, token = false, htmlCss = false) {
   step.signals.push({ key, value });
+  // HTML type values are ASCII case-insensitive in CSS. XPath remains literal.
+  if (htmlCss && key === "type") {
+    const fold = (s: string) => s.replace(/[A-Z]/g, c => c.toLowerCase());
+    const expected = fold(value);
+    step.filters.push(node => node.has(key) && (node.html ? fold(node.attr(key)) === expected : node.attr(key) === value));
+    return;
+  }
   step.filters.push(node => node.has(key) && (token
     ? node.attr(key).split(/[ \t\r\n\f]+/).includes(value)
     : node.attr(key) === value));
@@ -40,6 +48,13 @@ function css(source: string): Query {
   const syntax = source.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\\(?:[\da-f]{1,6}\s?|.)|:nth-child\([^)]*\)/gi, "x");
   if (syntax.includes(">>>")) unsupported();
   if (/=\s*\]|(?:^|[.#> \t\r\n\f=])-?\d/.test(syntax)) invalid();
+  // Unquoted equality values must be CSS identifiers. Escapes and quoted
+  // strings have already been masked, so punctuation in those stays valid.
+  for (const match of syntax.matchAll(/\[([^\]]*)\]/g)) {
+    const equality = /^\s*[\w\u0080-\uFFFF-]+\s*=/.exec(match[1]);
+    if (equality && !/^(?:--|-?[a-z_\u0080-\uFFFF])[\w\u0080-\uFFFF-]*(?:\s+[is])?$/i
+      .test(match[1].slice(equality[0].length).trim())) invalid();
+  }
   let groups: ReturnType<typeof parse>;
   try {
     groups = parse(source);
@@ -66,7 +81,7 @@ function css(source: string): Query {
         const token = part.action === "element" && part.name === "class" && part.ignoreCase === "quirks";
         if (part.namespace !== null || typeof part.ignoreCase === "boolean"
             || (!token && part.action !== "equals")) unsupported();
-        attribute(step, part.name.toLowerCase(), part.value, token);
+        attribute(step, part.name.toLowerCase(), part.value, token, true);
         break;
       }
       case "pseudo": {
@@ -126,14 +141,14 @@ function path(steps: Step[], positions: number, absolute: boolean): Query {
     find(nodes) {
       let matches: NodeInfo[] = [];
       for (const [index, step] of steps.entries()) {
+        if (index && !matches.length) break;
         const previous = new Set(matches);
         matches = nodes.filter(node => {
           if (!index) return step.descendant || !node.parent;
-          for (let p = node.parent; p; p = p.parent) {
-            if (previous.has(p)) return true;
-            if (!step.descendant) break;
-          }
-          return false;
+          if (!node.parent || !previous.has(node.parent)) return false;
+          // Preorder traversal lets descendants inherit the match in one pass.
+          if (step.descendant) previous.add(node);
+          return true;
         });
         for (const predicate of step.filters) {
           if (typeof predicate === "function") {
@@ -157,19 +172,26 @@ function path(steps: Step[], positions: number, absolute: boolean): Query {
 export function compile(locator: Locator): Query {
   if (!locator || typeof locator !== "object") invalid();
   if (locator.kind === "role") {
+    checkSize(locator.role, "selector", "selector");
+    checkSize(locator.name, "selector", "selector");
     if (!nonempty(locator.role) || !nonempty(locator.name)) invalid();
     const role = normalize(locator.role);
     const name = normalize(locator.name);
     return semantic("role-name", name, node => node.role === role && node.name === name);
   }
+  checkSize(locator.value, "selector", "selector");
   if (!nonempty(locator.value)) invalid();
   const value = locator.value;
   switch (locator.kind) {
     case "css": return css(value.trim());
     case "xpath": return xpath(value.trim());
     case "testId": return semantic("data-testid", value, node => node.attr("data-testid") === value);
-    case "label": return semantic("associated-label", value, node => node.label === normalize(value));
-    case "placeholder": return semantic("placeholder", value, node => normalize(node.attr("placeholder")) === normalize(value));
+    case "label": case "placeholder": {
+      const expected = normalize(value);
+      return locator.kind === "label"
+        ? semantic("associated-label", value, node => node.label === expected)
+        : semantic("placeholder", value, node => normalize(node.attr("placeholder")) === expected);
+    }
     default: unsupported();
   }
 }

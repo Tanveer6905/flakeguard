@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ChartNoAxesColumn, CheckCircle2, ChevronDown, CodeXml, Crosshair, Play, Sparkles, Trash2, XCircle } from "lucide-react";
-import { auditSelector, type CandidateLocator, type DriftHealingResult, type Outputs } from "../core";
+import { auditSelector, sizeMessage, tooLarge, type CandidateLocator, type DriftHealingResult, type Outputs } from "../core";
 import { CopyButton, Diagnostics, Editor, useWorkspace } from "./shared";
 import { drift, type AuditDraft } from "./presets";
 
@@ -37,7 +37,8 @@ function Score({ original, healing }: { original: CandidateLocator; healing?: Dr
   const { score, factors, matchCount } = original;
   return <div className="score-block">
     <div className="score-line">
-      <div className="gauge" data-testid="stability-score" aria-label={score + " out of 100"}>
+      <div className="gauge" data-testid="stability-score" role="meter" aria-valuemin={0}
+        aria-valuemax={100} aria-valuenow={score} aria-label="Selector stability">
         <svg viewBox="0 0 100 100" aria-hidden="true">
           <circle cx="50" cy="50" r="45" />
           <circle cx="50" cy="50" r="45" pathLength="100" strokeDasharray={score + " 100"}
@@ -132,15 +133,14 @@ function AuditDetails({ value }: { value: CandidateLocator | DriftHealingResult 
 }
 
 export function Auditor({ state }: { state: ReturnType<typeof useAuditor> }) {
-  const { draft, result, edit, run, revision } = state;
+  const { draft, result, edit, clear, rejectInput, run, revision } = state;
   const healing = result?.ok && "original" in result.value ? result.value : null;
-  const patch = (changes: Partial<AuditDraft>) => edit({ ...draft, ...changes });
   return <div className="workspace">
     <form className="card inputs" onSubmit={e => { e.preventDefault(); run(); }}>
       <header className="card-head">
         <h2><CodeXml /> Selector input</h2>
         <button type="button" className="subtle" data-testid="clear-audit"
-          onClick={() => edit({ kind: "css", selector: "", before: "", after: "" })}>
+          onClick={() => clear({ kind: "css", selector: "", before: "", after: "" })}>
           <Trash2 /> Clear
         </button>
       </header>
@@ -150,22 +150,23 @@ export function Auditor({ state }: { state: ReturnType<typeof useAuditor> }) {
           <div className="selector-field">
             <div className="select-wrap">
               <select aria-label="Selector type" data-testid="selector-type" value={draft.kind}
-                onChange={e => patch({ kind: e.target.value === "css" ? "css" : "xpath" })}>
+                onChange={e => edit({ kind: e.target.value === "css" ? "css" : "xpath" })}>
                 <option value="css">CSS</option><option value="xpath">XPath</option>
               </select>
               <ChevronDown />
             </div>
             <input id="selector" data-testid="selector-input" spellCheck={false} autoComplete="off"
               placeholder={draft.kind === "css" ? ".checkout > button" : "//button"}
-              value={draft.selector} onChange={e => patch({ selector: e.target.value })} />
+              value={draft.selector} onChange={e => tooLarge(e.target.value, "selector")
+                ? rejectInput("selector", sizeMessage("selector")) : edit({ selector: e.target.value })} />
           </div>
         </div>
-        <Editor label="Before HTML" id="before-html" language="html" value={draft.before}
-          placeholder="Paste the original HTML" onChange={before => patch({ before })} />
-        <Editor label="After HTML" optional id="after-html" language="html" value={draft.after}
-          placeholder="Paste updated HTML to check for drift" onChange={after => patch({ after })} />
+        <Editor key={"before-" + state.generation} setUploads={state.setUploads} label="Before HTML" id="before-html" language="html" value={draft.before}
+          placeholder="Paste the original HTML" onError={rejectInput} onChange={before => edit({ before })} />
+        <Editor key={"after-" + state.generation} setUploads={state.setUploads} label="After HTML" optional id="after-html" language="html" value={draft.after}
+          placeholder="Paste updated HTML to check for drift" onError={rejectInput} onChange={after => edit({ after })} />
         {result && !result.ok && <Diagnostics error issues={result.diagnostics} />}
-        <button className="primary" type="submit" data-testid="run-audit"><Play fill="currentColor" /> Run audit</button>
+        <button className="primary" type="submit" disabled={!!state.uploads} data-testid="run-audit"><Play fill="currentColor" /> Run audit</button>
       </div>
     </form>
     <section className="card results" data-testid="audit-results" aria-label="Audit results">
@@ -175,8 +176,10 @@ export function Auditor({ state }: { state: ReturnType<typeof useAuditor> }) {
           {healing.verified && <CheckCircle2 />}{statuses[healing.status]}
         </span>}
       </header>
+      <span className="sr" role="status" aria-atomic="true" data-testid="audit-status">
+        {result?.ok && <span key={revision}>Audit complete. {healing ? statuses[healing.status] : "Selector evaluated."}</span>}
+      </span>
       {result?.ok ? <div className="card-content" key={revision}>
-        <span className="sr" role="status">Audit complete. {healing ? statuses[healing.status] : "Selector evaluated."}</span>
         <Diagnostics issues={result.warnings} />
         <AuditDetails value={result.value} />
       </div> : <div className="empty"><Crosshair /><h3>{result ? "Check the input" : "Ready to audit"}</h3>

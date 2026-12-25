@@ -61,7 +61,7 @@ export function triageText(result: TriageSummary): string {
     lines.push(oneLine(test.outcome + "  " + test.title + cause + suffix));
     for (const attempt of test.attempts) {
       const time = attempt.durationMs === null ? "" : "  " + attempt.durationMs + " ms";
-      lines.push("  #" + attempt.ordinal + " " + oneLine(attempt.sourceStatus) + time);
+      lines.push("  #" + (attempt.ordinal + 1) + " " + oneLine(attempt.sourceStatus) + time);
       for (const error of attempt.errors) lines.push("    " + oneLine(error));
     }
   }

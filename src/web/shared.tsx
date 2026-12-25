@@ -1,21 +1,34 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, Check, Copy, Expand, FileUp, X } from "lucide-react";
-import type { Diagnostic, Result } from "../core";
+import { inputBytes, sizeMessage, tooLarge, type Diagnostic, type Result } from "../core";
 
-export function useWorkspace<D, T>(initial: D, analyze: (draft: D) => Result<T>) {
+export function useWorkspace<D extends object, T>(initial: D, analyze: (draft: D) => Result<T>) {
   const [draft, setDraft] = useState(initial);
   const [result, setResult] = useState<Result<T> | null>(() => analyze(initial));
   const [revision, setRevision] = useState(0);
-  function edit(next: D) {
-    setDraft(next);
+  // Only a clear or preset replaces the editors and cancels outstanding reads.
+  const [generation, setGeneration] = useState(0);
+  const [uploads, setUploads] = useState(0);
+  function edit(patch: Partial<D>) {
+    setDraft(previous => ({ ...previous, ...patch }));
     setResult(null);
   }
-  function run(next: D = draft) {
-    setDraft(next);
-    setResult(analyze(next));
+  function clear(next: D) {
+    edit(next);
+    setGeneration(n => n + 1);
+  }
+  function rejectInput(field: string, message: string) {
+    setResult({ ok: false, diagnostics: [{ field, message, code: "INPUT_REJECTED" }] });
+  }
+  function run(preset?: D) {
+    if (preset) {
+      setDraft(preset);
+      setGeneration(n => n + 1);
+    } else if (uploads) return;
+    setResult(analyze(preset ?? draft));
     setRevision(n => n + 1);
   }
-  return { draft, result, revision, edit, run };
+  return { draft, result, revision, generation, edit, clear, rejectInput, run, uploads, setUploads };
 }
 
 const fieldLabels: Record<string, string> = {
@@ -38,9 +51,10 @@ export function Diagnostics({ issues, error = false }: { issues: Diagnostic[]; e
 
 export function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current!;
     element.showModal();
+    element.querySelector<HTMLElement>("input, textarea")?.focus();
     return () => element.close();
   }, []);
   return <dialog ref={dialog} aria-label={title} onCancel={close}
@@ -58,7 +72,7 @@ export function Modal({ title, close, children }: { title: string; close: () => 
 export function CopyButton({ value, label, id }: { value: string; label?: string; id: string }) {
   const [status, setStatus] = useState<"ready" | "copied" | "failed">("ready");
   useEffect(() => {
-    if (status === "ready") return;
+    if (status !== "copied") return;
     const timer = window.setTimeout(() => setStatus("ready"), 2000);
     return () => window.clearTimeout(timer);
   }, [status]);
@@ -75,8 +89,8 @@ export function CopyButton({ value, label, id }: { value: string; label?: string
       aria-label={"Copy " + (label ?? value)} title={value} onClick={copy}>
       {status === "copied" ? <Check /> : <Copy />}
       {label && (status === "copied" ? "Copied" : label)}
-      <span className="sr" role="status">{status === "copied" && "Copied to clipboard"}</span>
     </button>
+    <span className="sr" role="status">{status === "copied" && "Copied to clipboard"}</span>
     {status === "failed" && <Modal title="Copy manually" close={() => setStatus("ready")}>
       <input aria-label="Locator" className="manual" readOnly value={value} autoFocus onFocus={e => e.target.select()} />
     </Modal>}
@@ -91,18 +105,20 @@ type EditorProps = {
   optional?: boolean;
   language: "html" | "json" | "xml";
   onChange: (value: string, fileName?: string) => void;
+  onError: (field: string, message: string) => void;
+  setUploads: React.Dispatch<React.SetStateAction<number>>;
 };
 
 // Cosmetic tokens only. The textarea always holds the original input.
 function highlight(value: string) {
-  return value.split(/("[^"\n]*"|'[^'\n]*'|<\/?[\w:-]+|\b[\w:-]+(?==)|\/?>)/g).map((token, i) => {
+  return value.split(/("[^"\n]*"|'[^'\n]*'|<\/?[\w:-]+|(?<![\w:-])[\w:-]+(?==)|\/?>)/g).map((token, i) => {
     if (i % 2 === 0) return token;
     const color = /^["']/.test(token) ? "literal" : /[<>]/.test(token) ? "tag" : "attribute";
     return <span key={i} className={color}>{token}</span>;
   });
 }
 
-function CodeField({ id, value, label, onChange, placeholder }: EditorProps) {
+function CodeField({ id, value, label, language, onChange, placeholder }: EditorProps) {
   const input = useRef<HTMLTextAreaElement>(null);
   const mirror = useRef<HTMLPreElement>(null);
   const gutter = useRef<HTMLPreElement>(null);
@@ -130,25 +146,49 @@ function CodeField({ id, value, label, onChange, placeholder }: EditorProps) {
     </>}
     <textarea ref={input} id={id} data-testid={id} aria-label={label} placeholder={placeholder} value={value}
       spellCheck={false} autoCapitalize="off" wrap="off" onChange={e => onChange(e.target.value)}
-      onScroll={syncScroll} />
+      onPaste={event => {
+        const text = event.clipboardData.getData("text/plain");
+        if (tooLarge(text, language === "html" ? "html" : "report")) {
+          event.preventDefault();
+          onChange(text);
+        }
+      }} onScroll={syncScroll} />
   </div>;
 }
 
 export function Editor(props: EditorProps) {
-  const { id, label, language, optional, onChange } = props;
+  const { id, label, language, optional, onChange, onError, setUploads } = props;
+  const kind = language === "html" ? "html" : "report";
   const [expanded, setExpanded] = useState(false);
-  const [error, setError] = useState("");
   const upload = useRef<HTMLInputElement>(null);
   const pending = useRef<File | null>(null);
-  useEffect(() => () => { pending.current = null; }, [props.value]);
+  function cancel() {
+    if (pending.current) setUploads(n => n - 1);
+    pending.current = null;
+  }
+  useLayoutEffect(() => cancel, [setUploads]);
+  function fail(message: string) {
+    cancel();
+    setExpanded(false);
+    onError(label, message);
+  }
+  function change(value: string, fileName?: string) {
+    cancel();
+    if (tooLarge(value, kind)) return fail(sizeMessage(kind));
+    if (fileName && !value.trim()) return fail("The selected file is empty.");
+    onChange(value, fileName);
+  }
   async function load(file: File) {
+    if (file.size > inputBytes[kind]) return fail(sizeMessage(kind));
+    if (!pending.current) setUploads(n => n + 1);
     pending.current = file;
-    setError("");
+    // Invalidate the previous analysis while reading, without erasing other edits.
+    onChange(props.value);
     try {
       const value = await file.text();
-      if (pending.current === file) onChange(value.replace(/\r\n?/g, "\n"), file.name);
+      if (pending.current === file) change(value.replace(/\r\n?/g, "\n"), file.name);
     } catch {
-      if (pending.current === file) setError("Could not read " + file.name + ". Choose a readable text file.");
+      if (pending.current === file) fail("Could not read " + file.name + ". Choose a readable text file.");
     }
   }
   return <div className="editor">
@@ -166,10 +206,9 @@ export function Editor(props: EditorProps) {
       <button type="button" className="icon" title={"Expand " + label} aria-label={"Expand " + label}
         onClick={() => setExpanded(true)}><Expand /></button>
     </div>
-    <CodeField {...props} />
-    {error && <p role="alert" className="notice error">{error}</p>}
+    <CodeField {...props} onChange={change} />
     {expanded && <Modal title={label} close={() => setExpanded(false)}>
-      <CodeField {...props} id={id + "-expanded"} />
+      <CodeField {...props} id={id + "-expanded"} onChange={change} />
     </Modal>}
   </div>;
 }

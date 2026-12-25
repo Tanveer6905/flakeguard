@@ -1,4 +1,5 @@
 import { analyze, nonempty, reject } from "./diagnostics.js";
+import { checkSize } from "./limits.js";
 import { parseJUnit } from "./junit.js";
 import { parsePlaywright } from "./playwright.js";
 import type {
@@ -51,6 +52,7 @@ export function triageReport(input: FlakyReportInput): Result<TriageSummary> {
       reject("format", "INVALID_REPORT", "Select playwright-json or junit-xml.");
     }
     const { format, content } = input;
+    checkSize(content, "report", "content");
     if (!nonempty(content)) reject("content", "EMPTY_INPUT", "Supply a nonempty " + format + " report.");
     const { records, runErrors } = format === "playwright-json" ? parsePlaywright(content) : parseJUnit(content);
     const counts: TriageSummary["counts"] = {

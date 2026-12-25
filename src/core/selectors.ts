@@ -13,22 +13,24 @@ function audit(locator: Locator, query: Query, matches: NodeInfo[], nodes: NodeI
   return { locator, matchCount: matches.length, ...score(query.features, matches.length), outputs: best?.outputs ?? format() };
 }
 
-function compare(old: NodeInfo, node: NodeInfo): Target | undefined {
+function identity(old: NodeInfo) {
+  const keys = stableKeys.filter(key => stable(old.attr(key)));
+  const id = stable(old.uniqueId) ? old.uniqueId : "";
+  return { old, keys, id, placeholder: normalize(old.attr("placeholder")) };
+}
+
+function compare({ old, keys, id, placeholder }: ReturnType<typeof identity>, node: NodeInfo): Target | undefined {
   if (old.role && node.role && old.role !== node.role) return;
-  const before = old.attr("data-testid");
-  const after = node.attr("data-testid");
-  if (stable(before) && stable(after) && before !== after) return;
+  if (old.stableTestId && node.stableTestId && old.stableTestId !== node.stableTestId) return;
 
   const evidence: Factor[] = [];
   const add = (rule: string, points: number) => evidence.push({ rule, points, explanation: "Same " + rule });
-  const same = (key: string) => stable(old.attr(key)) && old.attr(key) === node.attr(key);
-  if (same("data-testid")) add("test ID", 60);
+  if (old.stableTestId && old.stableTestId === node.stableTestId) add("test ID", 60);
   if (old.role && old.role === node.role && old.name && old.name === node.name) add("role and name", 45);
   else if (old.label && old.label === node.label) add("associated label", 45);
-  if (same("id")) add("ID", 35);
-  const key = stableKeys.find(same);
+  if (id && id === node.uniqueId) add("ID", 35);
+  const key = keys.find(key => old.attr(key) === node.attr(key));
   if (key) add(key, 30);
-  const placeholder = normalize(old.attr("placeholder"));
   if (placeholder && placeholder === normalize(node.attr("placeholder"))) add("placeholder", 20);
   if (old.ancestorId && old.ancestorId === node.ancestorId) add("ancestor test ID", 15);
   if (old.tag === node.tag) add("tag", 10);
@@ -42,8 +44,9 @@ function heal(original: CandidateLocator, query: Query, old: NodeInfo | undefine
     original, updatedMatchCount: matches.length, status: "invalid-original", candidates: [], verified: null,
   };
   if (!old) return result;
+  const originalIdentity = identity(old);
   for (const node of nodes) {
-    const candidate = compare(old, node);
+    const candidate = compare(originalIdentity, node);
     if (candidate) result.candidates.push(candidate);
   }
   result.candidates.sort((a, b) => b.identityScore - a.identityScore || a.documentIndex - b.documentIndex);
@@ -90,6 +93,7 @@ export function auditSelector(input: SelectorAuditInput): Result<CandidateLocato
 export function evaluateGate(inputs: SelectorAuditInput[], config: GateConfig = {}): GateResult {
   const diagnostics: Diagnostic[] = [];
   if (!config || typeof config !== "object" || Array.isArray(config)
+    || ("minScore" in config && !Object.hasOwn(config, "minScore"))
     || Object.keys(config).some(key => key !== "minScore")
     || (config.minScore !== undefined && (!Number.isInteger(config.minScore) || config.minScore < 0 || config.minScore > 100))) {
     return { exitCode: 2, minScore: null, audits: [], diagnostics: [
@@ -100,6 +104,13 @@ export function evaluateGate(inputs: SelectorAuditInput[], config: GateConfig = 
   if (!Array.isArray(inputs) || !inputs.length) {
     diagnostics.push({ code: "EMPTY_INPUT", field: "inputs", message: "Supply at least one selector." });
     return { exitCode: 2, minScore, audits: [], diagnostics };
+  }
+  // Array.map skips holes. Reject missing entries before allocating the output.
+  for (let i = 0; i < inputs.length; i++) {
+    if (!Object.hasOwn(inputs, i)) {
+      diagnostics.push({ code: "INVALID_INPUT", field: "inputs[" + i + "]", message: "Missing selector input." });
+      return { exitCode: 2, minScore, audits: [], diagnostics };
+    }
   }
   let exitCode: GateResult["exitCode"] = 0;
   const audits = inputs.map((input, index) => {

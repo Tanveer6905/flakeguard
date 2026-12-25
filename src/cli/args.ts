@@ -1,6 +1,8 @@
-import { readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync, statSync, type Stats } from "node:fs";
 import { parseArgs } from "node:util";
-import type { FlakyReportInput, GateConfig, Locator, SelectorAuditInput } from "../core/index.js";
+import {
+  inputBytes, sizeMessage, type FlakyReportInput, type GateConfig, type InputKind, type Locator, type SelectorAuditInput,
+} from "../core/index.js";
 
 export const usage = [
   "FlakeGuard",
@@ -41,8 +43,30 @@ function locator(value: string, kind?: string, name?: string): Locator {
   }
 }
 
-function read(path: string): string {
-  return readFileSync(path === "-" ? 0 : path, "utf8");
+function read(path: string, kind: InputKind = "html"): string {
+  const limit = inputBytes[kind];
+  const stdin = path === "-";
+  function validate(info: Stats) {
+    if (!info.isFile()) throw new UsageError("Expected a regular file or - for stdin.");
+    if (info.size > limit) throw new UsageError(sizeMessage(kind));
+  }
+  if (!stdin) validate(statSync(path));
+  const fd = stdin ? 0 : openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    if (!stdin) validate(fstatSync(fd));
+    // Read one byte beyond the limit to detect overflow on stdin and files
+    // that grew after opening. Never parse a truncated prefix.
+    const buffer = Buffer.allocUnsafe(limit + 1);
+    let total = 0;
+    while (total <= limit) {
+      const bytes = readSync(fd, buffer, total, buffer.length - total, null);
+      if (!bytes) return buffer.toString("utf8", 0, total);
+      total += bytes;
+    }
+    throw new UsageError(sizeMessage(kind));
+  } finally {
+    if (!stdin) closeSync(fd);
+  }
 }
 
 export function parseCommand([command, ...args]: string[]): Command {
@@ -83,7 +107,7 @@ export function parseCommand([command, ...args]: string[]): Command {
     if (format !== "playwright-json" && format !== "junit-xml") {
       throw new UsageError("Use --format playwright-json or --format junit-xml.");
     }
-    return { command, input: { format, content: read(required(values.report, "report")) } };
+    return { command, input: { format, content: read(required(values.report, "report"), "report") } };
   }
 
   const { html = [], selector = [], kind, name } = values;
@@ -106,7 +130,13 @@ export function parseCommand([command, ...args]: string[]): Command {
   if (minimum !== undefined && !/^\d+$/.test(minimum)) {
     throw new UsageError("Supply an integer --min-score from 0 to 100.");
   }
-  const snapshots = html.map(file => read(required(file, "html")));
+  let budget = 16 * 1024 ** 2;
+  const snapshots = html.map(file => {
+    const snapshot = read(required(file, "html"));
+    budget -= Buffer.byteLength(snapshot);
+    if (budget < 0) throw new UsageError("Gate input files exceed the 16 MiB batch limit.");
+    return snapshot;
+  });
   return {
     command,
     inputs: locators.map((selector, i) => ({ html: snapshots[i] ?? snapshots[0], selector })),

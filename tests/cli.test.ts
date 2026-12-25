@@ -1,8 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { auditSelector, triageReport } from "../src/core/index.js";
+import { auditSelector, inputBytes, triageReport } from "../src/core/index.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
@@ -80,7 +82,8 @@ describe("compiled flakeguard executable", () => {
     expect(result.stdout).toContain("total 4");
     expect(result.stdout).toContain("flaky  submit order");
     expect(result.stdout).toContain("hint assertion");
-    expect(result.stdout).toContain("#1 passed  125 ms");
+    expect(result.stdout).toContain("#1 flakyFailure");
+    expect(result.stdout).toContain("#2 passed  125 ms");
   });
 
   it("keeps warning diagnostics off JSON stdout for an empty suite", () => {
@@ -127,6 +130,34 @@ describe("gate exit policy", () => {
 });
 
 describe("invalid CLI inputs", () => {
+  it("rejects oversized files, stdin and cumulative gate input without truncation", () => {
+    const directory = mkdtempSync(join(tmpdir(), "flakeguard-"));
+    const file = join(directory, "test.html");
+    const data = "<button>".padEnd(inputBytes.html);
+    const args = ["audit", "--json", "--selector", "button", "--html"];
+    try {
+      writeFileSync(file, data + "x");
+      for (const result of [run([...args, file]), run([...args, "-"], data + "x")]) {
+        expect(result.status).toBe(2);
+        expect(JSON.parse(result.stdout).diagnostics[0].message).toContain("2048 KiB");
+      }
+      writeFileSync(file, data);
+      const batch = run(["gate", ...Array(9).fill(["--html", file, "--selector", "button"]).flat()]);
+      expect(batch.status).toBe(2);
+      expect(batch.stderr).toContain("batch limit");
+    } finally {
+      unlinkSync(file);
+      rmdirSync(directory);
+    }
+  });
+
+  it("rejects directories with a portable diagnostic", () => {
+    const result = run(["audit", "--html", "fixtures", "--selector", "button", "--json"]);
+    expect(result.status).toBe(2);
+    expect(JSON.parse(result.stdout).diagnostics[0].message).toContain("regular file");
+    expect(result.stderr).not.toContain("    at ");
+  });
+
   it.each([
     [["triage", "--format", "playwright-json", "--report", "-"], "{", "PARSE_ERROR"],
     [["triage", "--format", "junit-xml", "--report", "-"], "<testsuite>", "PARSE_ERROR"],

@@ -1,4 +1,5 @@
 import type { NodeInfo } from "./html.js";
+import { complexity, tooLarge } from "./limits.js";
 import { compile } from "./query.js";
 import { score, stable, stableKeys } from "./scoring.js";
 import type { CandidateLocator, Outputs } from "./types.js";
@@ -33,8 +34,10 @@ export function format(css?: string): Outputs {
 }
 
 export function equivalents(target: NodeInfo, nodes: NodeInfo[]): CandidateLocator[] {
-  const { attr, tag, ancestorId } = target;
-  const queries = new Set<string>([identifier(tag)]);
+  const { tag, ancestorId } = target;
+  const attr = (key: string) => tooLarge(target.attr(key), "selector") ? "" : target.attr(key);
+  const queries = new Set<string>();
+  if (!tooLarge(tag, "selector")) queries.add(identifier(tag));
   for (const key of ["data-testid", ...stableKeys]) {
     if (stable(attr(key))) queries.add(attribute(key, attr(key)));
   }
@@ -45,15 +48,19 @@ export function equivalents(target: NodeInfo, nodes: NodeInfo[]): CandidateLocat
   if (attr("role").trim() && attr("aria-label").trim()) {
     queries.add(attribute("role", attr("role")) + attribute("aria-label", attr("aria-label")));
   }
-  for (const token of attr("class").split(/[ \t\r\n\f]+/)) {
-    if (stable(token)) queries.add("." + identifier(token));
+  const classes = new Set(target.attr("class").split(/[ \t\r\n\f]+/).filter(Boolean));
+  if (classes.size > 128) complexity("class");
+  for (const token of classes) {
+    if (!tooLarge(token, "selector") && stable(token)) queries.add("." + identifier(token));
   }
-  if (ancestorId) {
-    for (const css of [...queries]) queries.add(attribute("data-testid", ancestorId) + " " + css);
+  if (ancestorId && !tooLarge(ancestorId, "selector")) {
+    const prefix = attribute("data-testid", ancestorId) + " ";
+    for (const css of [...queries]) queries.add(prefix + css);
   }
 
   const candidates: (CandidateLocator & { locator: { kind: "css"; value: string } })[] = [];
   for (const value of queries) {
+    if (tooLarge(value, "selector")) continue;
     const locator = { kind: "css", value } as const;
     const query = compile(locator);
     const found = query.find(nodes);

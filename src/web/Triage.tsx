@@ -78,12 +78,12 @@ function Summary({ data }: { data: TriageSummary }) {
 }
 
 export function Triage({ state }: { state: ReturnType<typeof useTriage> }) {
-  const { draft, edit, result, run, revision } = state;
+  const { draft, edit, clear, rejectInput, result, run, revision } = state;
   return <div className="workspace">
     <form className="card inputs" onSubmit={e => { e.preventDefault(); run(); }}>
       <header className="card-head">
         <h2><FileText /> Report input</h2>
-        <button className="subtle" type="button" data-testid="clear-report" onClick={() => edit({ ...draft, content: "" })}>
+        <button className="subtle" type="button" data-testid="clear-report" onClick={() => clear({ ...draft, content: "" })}>
           <Trash2 /> Clear
         </button>
       </header>
@@ -94,12 +94,13 @@ export function Triage({ state }: { state: ReturnType<typeof useTriage> }) {
             {(["playwright-json", "junit-xml"] as const).map(format =>
               <label key={format}>
                 <input className="sr" type="radio" name="format" value={format} data-testid={"format-" + format}
-                  checked={draft.format === format} onChange={() => edit({ ...draft, format })} />
+                  checked={draft.format === format} onChange={() => edit({ format })} />
                 {format === "playwright-json" ? "Playwright JSON" : "JUnit XML"}
               </label>)}
           </div>
         </fieldset>
-        <Editor label="Report content" id="report-input" language={draft.format === "junit-xml" ? "xml" : "json"}
+        <Editor key={draft.format + state.generation} setUploads={state.setUploads} label="Report content" id="report-input"
+          onError={rejectInput} language={draft.format === "junit-xml" ? "xml" : "json"}
           placeholder="Paste a report or upload a JSON or XML file" value={draft.content}
           onChange={(content, file) => {
             const format = file?.toLowerCase().endsWith(".xml") ? "junit-xml"
@@ -107,13 +108,15 @@ export function Triage({ state }: { state: ReturnType<typeof useTriage> }) {
             edit({ format, content });
           }} />
         {result && !result.ok && <Diagnostics error issues={result.diagnostics} />}
-        <button type="submit" className="primary" data-testid="run-triage"><Play fill="currentColor" /> Run triage</button>
+        <button type="submit" disabled={!!state.uploads} className="primary" data-testid="run-triage"><Play fill="currentColor" /> Run triage</button>
       </div>
     </form>
     <section className="card results" data-testid="triage-results" aria-label="Triage results">
       <header className="card-head"><h2><ChartNoAxesColumn /> Triage results</h2></header>
+      <span className="sr" role="status" aria-atomic="true" data-testid="triage-status">
+        {result?.ok && <span key={revision}>Triage complete. {result.value.total} tests.</span>}
+      </span>
       {result?.ok ? <div className="card-content" key={revision}>
-        <span className="sr" role="status">Triage complete. {result.value.total} tests.</span>
         <Diagnostics issues={result.warnings} />
         <Summary data={result.value} />
       </div> : <div className="empty"><Activity /><h3>{result ? "Check the report" : "Ready to triage"}</h3>

@@ -25,6 +25,158 @@ test("production assets load without browser errors", async ({ page }) => {
   await expect(page.getByRole("group", { name: "Quick presets" }).getByRole("button")).toHaveCount(4);
 });
 
+test("rejects oversized pastes and files before reading or replacing editor contents", async ({ page }) => {
+  const before = page.getByTestId("before-html");
+  const initial = await before.inputValue();
+  const prevented = await before.evaluate(element => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "é".repeat(1024 ** 2 + 1));
+    return !element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  });
+  expect(prevented).toBe(true);
+  await expect(page.getByRole("alert")).toContainText("2048 KiB");
+  await expect(before).toHaveValue(initial);
+  await expect(page.getByTestId("stability-score")).toHaveCount(0);
+  await page.getByTestId("selector-input").fill("a".repeat(4097));
+  await expect(page.getByRole("alert")).toContainText("4 KiB");
+  await page.evaluate(() => {
+    File.prototype.text = async () => { throw new Error("Unreadable file"); };
+  });
+  const file = page.getByTestId("before-html-file");
+  await file.setInputFiles({ name: "large.html", mimeType: "text/html", buffer: Buffer.alloc(2 * 1024 ** 2 + 1) });
+  await expect(page.getByRole("alert")).toContainText("2048 KiB");
+  await file.setInputFiles("fixtures/checkout.before.html");
+  await expect(page.getByRole("alert")).toContainText("Could not read");
+  await expect(before).toHaveValue(initial);
+  await page.getByTestId("preset-junit-xml").click();
+  await page.getByTestId("report-input-file").setInputFiles({
+    name: "large.xml", mimeType: "application/xml", buffer: Buffer.alloc(8 * 1024 ** 2 + 1),
+  });
+  await expect(page.getByRole("alert")).toContainText("8192 KiB");
+  await expect(page.getByTestId("triage-summary")).toHaveCount(0);
+});
+
+test("delayed uploads preserve sibling edits and yield to newer presets and tab changes", async ({ page }) => {
+  await page.evaluate(() => {
+    File.prototype.text = () => new Promise(resolve => {
+      window.addEventListener("finishread", () => resolve("<button>Uploaded</button>"), { once: true });
+    });
+  });
+  const finish = () => page.evaluate(() => {
+    window.dispatchEvent(new Event("finishread"));
+    return new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+  });
+  const start = () => page.getByTestId("before-html-file").setInputFiles("fixtures/checkout.before.html");
+  const before = page.getByTestId("before-html");
+  const selector = page.getByTestId("selector-input");
+  await start();
+  await expect(page.getByTestId("run-audit")).toBeDisabled();
+  await selector.fill("#edited");
+  await finish();
+  await expect(selector).toHaveValue("#edited");
+  await expect(before).toHaveValue("<button>Uploaded</button>");
+  await expect(page.getByTestId("run-audit")).toBeEnabled();
+  await page.getByTestId("preset-hash").click();
+  const expected = await before.inputValue();
+  await start();
+  await page.getByTestId("preset-hash").click();
+  await finish();
+  await expect(before).toHaveValue(expected);
+  await expect(page.getByTestId("healing-status")).toHaveText("Drift healed");
+  await start();
+  await page.getByTestId("triage-tab").click();
+  await finish();
+  await page.getByTestId("audit-tab").click();
+  await expect(before).toHaveValue(expected);
+  await expect(page.getByTestId("run-audit")).toBeEnabled();
+});
+
+test("empty uploads clear stale results and leave the previous input recoverable", async ({ page }) => {
+  await page.getByTestId("preset-playwright-json").click();
+  const content = page.getByTestId("report-input");
+  const previous = await content.inputValue();
+  await page.getByTestId("report-input-file").setInputFiles({
+    name: "empty.json", mimeType: "application/json", buffer: Buffer.alloc(0),
+  });
+  await expect(page.getByRole("alert")).toContainText("empty");
+  await expect(content).toHaveValue(previous);
+  await expect(page.getByTestId("triage-summary")).toHaveCount(0);
+  await page.getByTestId("run-triage").click();
+  await expect(page.getByTestId("triage-summary")).toBeVisible();
+});
+
+test("manual copy remains available until dismissed and restores keyboard focus", async ({ page }) => {
+  await page.clock.install();
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
+  const action = page.getByTestId("copy-css");
+  await action.focus();
+  await action.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Copy manually" });
+  await expect(dialog).toBeVisible();
+  await page.clock.fastForward(3000);
+  const input = dialog.getByRole("textbox", { name: "Locator" });
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue('[data-testid="place-order"]');
+  expect(await input.evaluate((el: HTMLInputElement) => el.selectionStart === 0 && el.selectionEnd === el.value.length)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(action).toBeFocused();
+});
+
+test("keyboard navigation keeps status regions mounted through errors and reruns", async ({ page }) => {
+  const audit = page.getByTestId("audit-tab");
+  const triage = page.getByTestId("triage-tab");
+  await audit.press("End");
+  await expect(triage).toBeFocused();
+  const status = page.getByTestId("triage-status");
+  const handle = await status.elementHandle();
+  await page.getByTestId("report-input").fill("{");
+  await page.getByTestId("run-triage").click();
+  await expect(page.getByRole("alert")).toContainText("Malformed");
+  await expect(status).toBeEmpty();
+  await page.getByTestId("preset-junit-xml").click();
+  await expect(status).toHaveText("Triage complete. 4 tests.");
+  expect(await handle.evaluate(node => node.isConnected)).toBe(true);
+  await triage.press("Home");
+  await expect(audit).toBeFocused();
+  const live = page.getByTestId("audit-status");
+  const previous = await live.elementHandle();
+  await page.getByTestId("clear-audit").click();
+  await expect(live).toBeEmpty();
+  await page.getByTestId("preset-drift").click();
+  await expect(live).toContainText("Audit complete.");
+  expect(await previous.evaluate(node => node.isConnected)).toBe(true);
+  await audit.press("ArrowLeft");
+  await expect(triage).toBeFocused();
+});
+
+test("long hyphenated editor tokens and markup stay literal", async ({ page }) => {
+  const text = '<button title="a">' + "a-".repeat(24000) + '<img id="untrusted"></button>';
+  const editor = page.getByTestId("before-html");
+  await editor.fill(text);
+  await expect(editor).toHaveValue(text);
+  await expect(page.locator(".mirror").first()).toHaveText(text);
+  await expect(page.locator("#untrusted")).toHaveCount(0);
+  await page.getByTestId("preset-playwright-json").click();
+  await page.getByTestId("report-input").fill(JSON.stringify({ suites: [], errors: [{ message: '<img id="untrusted">' }] }));
+  await page.getByTestId("run-triage").click();
+  await expect(page.getByRole("alert")).toContainText('<img id="untrusted">');
+  await expect(page.locator("#untrusted")).toHaveCount(0);
+});
+
+test("CSS type uniqueness agrees with Chromium for mixed-case attributes", async ({ page }) => {
+  const html = '<button type="SUBMIT">A</button><button type="submit">B</button>';
+  const selector = "button[type=submit]";
+  const count = await page.evaluate(({ html, selector }) =>
+    new DOMParser().parseFromString(html, "text/html").querySelectorAll(selector).length, { html, selector });
+  expect(count).toBe(2);
+  await page.getByTestId("clear-audit").click();
+  await page.getByTestId("before-html").fill(html);
+  await page.getByTestId("selector-input").fill(selector);
+  await page.getByTestId("run-audit").click();
+  await expect(page.getByTestId("matches-before")).toContainText(count + " matches");
+});
+
 async function verifyCopies(page: Page, css: string, targetText: string) {
   const snippets = {
     playwright: "page.locator(" + JSON.stringify(css) + ")",
@@ -235,7 +387,7 @@ for (const [name, selector] of [["checkout", ".pay_a71cf"], ["profile", "#old"]]
       expect(result.value.status).toBe("healed");
       await page.getByTestId("run-audit").click();
       await expect(page.getByTestId("healing-status")).toHaveText("Drift healed");
-      await expect(page.getByTestId("stability-score")).toHaveAttribute("aria-label", original.score + " out of 100");
+      await expect(page.getByRole("meter", { name: "Selector stability" })).toHaveAttribute("aria-valuenow", String(original.score));
       await expect(page.getByTestId("matches-before")).toContainText(original.matchCount + " match");
       await expect(page.getByTestId("matches-after")).toContainText(updatedMatchCount + " match");
       await expect(page.getByTestId("verified-locator").locator("code")).toHaveText(String(verified?.outputs.css));

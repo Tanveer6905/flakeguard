@@ -1,4 +1,5 @@
 import { nonempty, reject } from "./diagnostics.js";
+import { complexity, reportBudget } from "./limits.js";
 import type { RawAttempt, RawTest } from "./triage.js";
 
 type Entry = Record<string, unknown>;
@@ -14,6 +15,7 @@ function object(value: unknown, field: string): Entry {
 
 function entries(value: unknown, field: string): Entry[] {
   if (!Array.isArray(value)) invalid(field);
+  if (value.length > 50000) complexity("content");
   return value.map(v => object(v, field));
 }
 
@@ -69,16 +71,22 @@ export function parsePlaywright(raw: string) {
   const root = object(parsed, "content");
   const runErrors = root.errors === undefined ? [] : entries(root.errors, "errors").map(message);
   const records: RawTest[] = [];
+  const countRecord = reportBudget();
+  let attempts = 0;
   const stack = entries(root.suites, "suites").reverse().map(suite => ({ suite, path: [] as string[], file: "" }));
   while (stack.length) {
     const current = stack.pop()!;
     const { suite } = current;
+    if (current.path.length >= 128) complexity("content");
     const path = [...current.path, optional(suite.title)];
     const file = optional(suite.file) || current.file;
     for (const spec of entries(suite.specs, "specs")) {
       if (!nonempty(spec.title)) invalid("spec.title");
       for (const test of entries(spec.tests, "tests")) {
+        if (Array.isArray(test.results)) attempts += test.results.length;
+        if (attempts > 50000) complexity("content");
         const project = optional(test.projectId) || optional(test.projectName);
+        countRecord(path, optional(spec.file) || file, optional(spec.id), spec.title, project);
         records.push({
           title: spec.title,
           identity: [optional(spec.file) || file, path, optional(spec.id), spec.title, project, records.length],
