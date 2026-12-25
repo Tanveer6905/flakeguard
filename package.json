@@ -7,21 +7,33 @@
     "flakeguard": "dist/cli/index.js"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
-    "pretest": "npm run --silent build",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.web.json --noEmit",
+    "pretest": "npm run --silent build:cli",
     "test": "vitest run",
-    "build": "tsc -p tsconfig.build.json",
-    "precli": "npm run --silent build",
+    "dev": "vite",
+    "build": "npm run build:cli && npm run build:web",
+    "build:cli": "tsc -p tsconfig.build.json",
+    "build:web": "vite build",
+    "precli": "npm run --silent build:cli",
     "cli": "node dist/cli/index.js"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^5.2.0",
+    "@fontsource/jetbrains-mono": "^5.2.0",
     "css-what": "^7.0.0",
+    "lucide-react": "^0.577.0",
     "parse5": "^8.0.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
     "saxes": "^6.0.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.0.0",
     "typescript": "~5.9.3",
+    "vite": "^8.4.6",
     "vitest": "^4.0.0"
   }
 }

@@ -2,6 +2,12 @@
 
 FlakeGuard checks selector stability against saved HTML and summarizes Playwright JSON and JUnit XML reports locally.
 
+## Static web app
+
+Run `npm ci` and `npm run dev`, then open the local URL printed by Vite. Choose a quick preset to run an example. You can also paste or upload your own HTML snapshots or test report. Analysis runs in the browser using the shared TypeScript core.
+
+Use `npm run build:web` to build the static app and serve **`dist/web/`** as the site root. All assets use relative URLs. `npm run build:cli` emits the Node entry point under `dist/cli/` and its shared modules under `dist/core/`. `npm run build` builds both targets.
+
 ## CLI
 
 Run `npm ci` to install dependencies. The npm script builds the CLI before each run. Use `--silent` to keep npm messages out of JSON output.
