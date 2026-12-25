@@ -130,6 +130,41 @@ describe("gate exit policy", () => {
 });
 
 describe("invalid CLI inputs", () => {
+  it("reports conflicting flags, absent values and missing paths without leaking stacks", () => {
+    for (const args of [
+      ["audit", "--html", before, "--selector", "button", "--kind", "css", "--name", "Buy"],
+      ["gate", "--html", before, "--selector", "button", "--min-score", "50", "--min-score", "90"],
+      ["triage", "--format", "junit-xml", "--format", "playwright-json", "--report", "-"],
+      ["audit", "--html", before, "--selector"],
+      ["triage", "--format", "junit-xml", "--report", "fixtures/missing report.xml"],
+      ["audit", "--html", "-", "--selector", "button", "--updated-html", "-"],
+    ]) {
+      const result = run([args[0], "--json", ...args.slice(1)]);
+      expect(result.status).toBe(2);
+      expect(JSON.parse(result.stdout)).toMatchObject({ ok: false, diagnostics: [{ message: expect.any(String) }] });
+      expect(result.stderr).not.toMatch(/\n\s*at |node:internal/);
+    }
+  });
+
+  it("keeps CRLF stdin, equals flags and gate exit codes consistent", () => {
+    const stdin = '\uFEFF<main>\r\n<button data-testid="pay">Pay</button>\r\n</main>';
+    for (const [selector, expected] of [['[data-testid="pay"]', 0], ["button", 1], ["[", 2]] as const) {
+      const result = run(["gate", "--html=-", "--selector=" + selector, "--json"], stdin);
+      expect(result.status).toBe(expected);
+      expect(JSON.parse(result.stdout).exitCode).toBe(expected);
+      expect(result.stderr).not.toMatch(/\n\s*at |node:internal/);
+    }
+  });
+
+  it("prints clean diagnostics for colorized JUnit CDATA on CRLF stdin", () => {
+    const xml = '<testsuite>\r\n<testcase name="buy"><failure><![CDATA[\x1b[31mTimeout\x1b[0m]]></failure></testcase>\r\n</testsuite>';
+    const result = run(["triage", "--format=junit-xml", "--report=-"], xml);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toContain("hint timeout");
+    expect(result.stdout).not.toMatch(/\x1b|\[31m|\[0m/);
+  });
+
   it("rejects oversized files, stdin and cumulative gate input without truncation", () => {
     const directory = mkdtempSync(join(tmpdir(), "flakeguard-"));
     const file = join(directory, "test.html");

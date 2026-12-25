@@ -25,6 +25,111 @@ test("production assets load without browser errors", async ({ page }) => {
   await expect(page.getByRole("group", { name: "Quick presets" }).getByRole("button")).toHaveCount(4);
 });
 
+// Isolate the deliberately injected React fault from the zero-error fixture.
+base("hardening: a React lifecycle fault shows a safe, recoverable fallback", async ({ page }) => {
+  const uncaught: string[] = [];
+  const errors: string[] = [];
+  page.on("pageerror", error => uncaught.push(error.message));
+  page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
+  await page.goto("/");
+  await expect(page.getByTestId("run-audit")).toBeVisible();
+  await page.evaluate(() => {
+    const observe = ResizeObserver.prototype.observe;
+    ResizeObserver.prototype.observe = function () {
+      ResizeObserver.prototype.observe = observe;
+      throw new Error("synthetic editor failure");
+    };
+  });
+  await page.getByRole("button", { name: "Expand Before HTML" }).click();
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("FlakeGuard");
+  await expect(alert).not.toContainText("synthetic editor failure");
+  await alert.getByRole("button", { name: "Reset workspace" }).click();
+  await expect(page.getByTestId("run-audit")).toBeEnabled();
+  await expect(page.getByTestId("stability-score")).toBeVisible();
+  expect(uncaught).toEqual([]);
+  expect(errors.filter(message => !message.includes("synthetic editor failure"))).toEqual([]);
+});
+
+test("hardening: narrow layouts keep controls reachable and long reports contained", async ({ page }) => {
+  for (const width of [320, 390, 768, 851]) {
+    await page.setViewportSize({ width, height: 640 });
+    await page.getByTestId("preset-drift").click();
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    async function checkLayout() {
+      const overflow = await page.evaluate(() => {
+        const nodes = document.querySelectorAll("button, input, textarea, select, summary, a");
+        return Array.from(nodes).filter(node => {
+          const rect = node.getBoundingClientRect();
+          return rect.width > 1 && (rect.left < -1 || rect.right > window.innerWidth + 1);
+        }).map(node => node.getAttribute("data-testid") ?? node.tagName);
+      });
+      expect(overflow, "controls at " + width).toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth), "page width at " + width).toBeLessThanOrEqual(width);
+    }
+    await checkLayout();
+    await page.getByTestId("score-breakdown-toggle").click();
+    await page.getByTestId("copy-selenium").click();
+    await page.getByRole("button", { name: "Expand After HTML" }).click();
+    await expect(page.getByTestId("after-html-expanded")).toBeEditable();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByTestId("preset-junit-xml").click();
+    await page.getByTestId("report-input").fill('<testsuite><testcase name="' + "x".repeat(400) +
+      '"><failure><![CDATA[' + "error".repeat(200) + "]]></failure></testcase></testsuite>");
+    await page.getByTestId("run-triage").click();
+    await page.getByTestId("test-records").locator("summary").click();
+    await checkLayout();
+  }
+});
+
+test("hardening: rapid edits and workspace changes keep the last draft in each tab", async ({ page }) => {
+  for (let i = 0; i < 5; i++) {
+    await page.getByTestId("selector-input").fill("#next-" + i);
+    await page.getByTestId("triage-tab").click();
+    await page.getByTestId("report-input").fill(JSON.stringify({ suites: [], label: i }));
+    await page.getByTestId("audit-tab").click();
+    await expect(page.getByTestId("selector-input")).toHaveValue("#next-" + i);
+  }
+  await expect(page.getByTestId("stability-score")).toHaveCount(0);
+  await page.getByTestId("triage-tab").click();
+  await expect(page.getByTestId("report-input")).toHaveValue('{"suites":[],"label":4}');
+  await expect(page.getByTestId("triage-summary")).toHaveCount(0);
+  await page.getByTestId("preset-junit-xml").click();
+  await expect(page.getByTestId("triage-summary")).toBeVisible();
+});
+
+test("hardening: SVG and custom element selectors agree with Chromium", async ({ page }) => {
+  const html = '<color-chip><svg viewBox="0 0 16 16"><defs><linearGradient id="paint"/></defs></svg></color-chip>';
+  await page.getByTestId("clear-audit").click();
+  await page.getByTestId("before-html").fill(html);
+  for (const selector of ['COLOR-CHIP svg[viewBox="0 0 16 16"] linearGradient', "lineargradient", "LINEARGRADIENT",
+    'svg[viewbox="0 0 16 16"]', 'svg[VIEWBOX="0 0 16 16"]', "svg > defs > lineargradient"]) {
+    const count = await page.evaluate(({ html, selector }) =>
+      new DOMParser().parseFromString(html, "text/html").querySelectorAll(selector).length, { html, selector });
+    await page.getByTestId("selector-input").fill(selector);
+    await page.getByTestId("run-audit").click();
+    await expect(page.getByTestId("matches-before"), selector).toContainText(count + " match");
+  }
+});
+
+test("hardening: generated CSS and mixed-quote XPath select the same custom element in Chromium", async ({ page }) => {
+  const html = '<buy-now data-testid="O&#39;Reilly &quot;Go&quot; \\東京🚀&#8203;">Buy</buy-now>';
+  const xpath = "//buy-now[@data-testid=concat('O', \"'\", 'Reilly \"Go\" \\東京🚀\u200b')]";
+  await page.getByTestId("clear-audit").click();
+  await page.getByTestId("selector-type").selectOption("xpath");
+  await page.getByTestId("selector-input").fill(xpath);
+  await page.getByTestId("before-html").fill(html);
+  await page.getByTestId("run-audit").click();
+  await expect(page.getByTestId("matches-before")).toContainText("1 match");
+  const css = await page.getByTestId("copy-css").getAttribute("title");
+  expect(await page.evaluate(({ html, css, xpath }) => {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const matches = doc.querySelectorAll(css!);
+    const target = doc.evaluate(xpath, doc, null, XPathResult.FIRST_ORDERED_NODE_TYPE).singleNodeValue;
+    return matches.length === 1 && matches[0] === target;
+  }, { html, css, xpath })).toBe(true);
+});
+
 test("rejects oversized pastes and files before reading or replacing editor contents", async ({ page }) => {
   const before = page.getByTestId("before-html");
   const initial = await before.inputValue();

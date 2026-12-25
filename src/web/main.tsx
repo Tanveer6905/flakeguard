@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Component, useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Activity, Braces, ChevronRight, CircleHelp, CodeXml, GitCompareArrows, Hash,
@@ -110,4 +110,25 @@ function App() {
   </div>;
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+class WorkspaceBoundary extends Component<{ children: ReactNode }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return <main className="app">
+      <section className="container card card-content" role="alert">
+        <h1>FlakeGuard couldn’t display this workspace</h1>
+        <p>Reset to the sample inputs to try again. This clears unsaved edits in both tabs.</p>
+        <button type="button" className="primary" autoFocus onClick={() => this.setState({ failed: false })}>
+          Reset workspace
+        </button>
+      </section>
+    </main>;
+  }
+}
+
+createRoot(document.getElementById("root")!).render(<WorkspaceBoundary><App /></WorkspaceBoundary>);

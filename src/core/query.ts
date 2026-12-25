@@ -1,7 +1,7 @@
 import { parse } from "css-what";
 import { nonempty, reject } from "./diagnostics.js";
 import { checkSize } from "./limits.js";
-import { normalize, type NodeInfo } from "./html.js";
+import { foldAscii, normalize, type NodeInfo } from "./html.js";
 import { type Features, type Signal } from "./scoring.js";
 import type { Locator } from "./types.js";
 
@@ -23,18 +23,18 @@ function unsupported(): never {
   reject("selector", "UNSUPPORTED_SELECTOR", "Selector outside the supported light DOM subset.");
 }
 
-function attribute(step: Step, key: string, value: string, token = false, htmlCss = false) {
+function attribute(step: Step, name: string, value: string, token = false, htmlCss = false) {
+  const key = htmlCss ? foldAscii(name) : name;
   step.signals.push({ key, value });
-  // HTML type values are ASCII case-insensitive in CSS. XPath remains literal.
-  if (htmlCss && key === "type") {
-    const fold = (s: string) => s.replace(/[A-Z]/g, c => c.toLowerCase());
-    const expected = fold(value);
-    step.filters.push(node => node.has(key) && (node.html ? fold(node.attr(key)) === expected : node.attr(key) === value));
-    return;
-  }
-  step.filters.push(node => node.has(key) && (token
-    ? node.attr(key).split(/[ \t\r\n\f]+/).includes(value)
-    : node.attr(key) === value));
+  const foldType = htmlCss && key === "type";
+  const expected = foldType ? foldAscii(value) : value;
+  step.filters.push(node => {
+    if (!htmlCss) return node.has(name) && node.attr(name) === value;
+    const actual = node.cssAttrs.get(key);
+    if (actual === undefined) return false;
+    if (token) return actual.split(/[ \t\r\n\f]+/).includes(value);
+    return node.html && foldType ? foldAscii(actual) === expected : actual === value;
+  });
 }
 
 function position(value: string) {
@@ -75,13 +75,17 @@ function css(source: string): Query {
       case "tag": case "universal":
         if (part.namespace !== null) unsupported();
         if (step.filters.length) invalid();
-        step.filters.push(node => part.type === "universal" || node.tag === part.name.toLowerCase());
+        if (part.type === "universal") step.filters.push(() => true);
+        else {
+          const tag = foldAscii(part.name);
+          step.filters.push(node => node.cssTag === tag);
+        }
         break;
       case "attribute": {
         const token = part.action === "element" && part.name === "class" && part.ignoreCase === "quirks";
         if (part.namespace !== null || typeof part.ignoreCase === "boolean"
             || (!token && part.action !== "equals")) unsupported();
-        attribute(step, part.name.toLowerCase(), part.value, token, true);
+        attribute(step, part.name, part.value, token, true);
         break;
       }
       case "pseudo": {
@@ -101,6 +105,28 @@ function css(source: string): Query {
   return path(steps, positions, false);
 }
 
+// Only concatenate quoted constants in an exact attribute predicate.
+// Consume one literal at a time so commas and brackets inside it remain data.
+function xpathValue(source: string) {
+  const concat = /^concat\s*\(\s*/.exec(source);
+  let rest = source.slice(concat?.[0].length ?? 0);
+  const parts: string[] = [];
+  while (true) {
+    const literal = /^(?:"([^"]*)"|'([^']*)')\s*/.exec(rest);
+    if (!literal) unsupported();
+    parts.push(literal[1] ?? literal[2]);
+    rest = rest.slice(literal[0].length);
+    if (!concat || !rest.startsWith(",")) break;
+    rest = rest.slice(1).trimStart();
+  }
+  if (concat) {
+    if (parts.length < 2 || !rest.startsWith(")")) invalid();
+    rest = rest.slice(1).trimStart();
+  }
+  if (!rest.startsWith("]")) unsupported();
+  return { value: parts.join(""), rest: rest.slice(1) };
+}
+
 function xpath(source: string): Query {
   const steps: Step[] = [];
   let rest = source;
@@ -117,18 +143,20 @@ function xpath(source: string): Query {
       filters: [node => head[2] === "*" || node.tag === head[2]],
     };
     while (rest.startsWith("[")) {
-      const predicate = /^\[\s*(?:(\d+)|@([\w.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'))\s*\]/.exec(rest);
+      const predicate = /^\[\s*(?:(\d+)\s*\]|@([\w.-]+)\s*=\s*)/.exec(rest);
       if (!predicate) {
         if (/^\[[^\]]+\]/.test(rest)) unsupported();
         invalid();
       }
+      rest = rest.slice(predicate[0].length);
       if (predicate[1]) {
         step.filters.push(position(predicate[1]));
         positions++;
       } else {
-        attribute(step, predicate[2], predicate[3] ?? predicate[4]);
+        const parsed = xpathValue(rest);
+        attribute(step, predicate[2], parsed.value);
+        rest = parsed.rest;
       }
-      rest = rest.slice(predicate[0].length);
     }
     steps.push(step);
   }

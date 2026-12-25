@@ -1,5 +1,5 @@
 import { SaxesParser } from "saxes";
-import { nonempty, reject } from "./diagnostics.js";
+import { nonempty, reject, stripColors } from "./diagnostics.js";
 import { complexity, reportBudget } from "./limits.js";
 import type { RawAttempt, RawTest } from "./triage.js";
 
@@ -35,7 +35,8 @@ function parseXml(content: string): Element {
   parser.on("text", append);
   parser.on("cdata", append);
   parser.on("closetag", () => { stack.pop(); });
-  parser.write(content).close();
+  // Raw ESC is illegal in XML, including inside CDATA.
+  parser.write(stripColors(content)).close();
   return root.children[0];
 }
 
@@ -103,7 +104,8 @@ export function parseJUnit(content: string) {
     const next = node.attrs.name ? [...path, node.attrs.name] : path;
     for (const child of [...node.children].reverse()) {
       if (["properties", "system-out", "system-err"].includes(child.name)) continue;
-      if (child.name !== "testsuite" && !(child.name === "testcase" && node.name === "testsuite")) {
+      if (child.name !== "testsuite" && child.name !== "testsuites"
+          && !(child.name === "testcase" && node.name === "testsuite")) {
         invalid("Unexpected element inside " + node.name + ": " + child.name);
       }
       stack.push({ node: child, path: next, file, project, browser });

@@ -24,3 +24,8 @@ export function analyze<T>(operation: (warnings: Diagnostic[]) => T): Result<T> 
 export function nonempty(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
+
+// Strip only terminal color/style sequences. Other XML control errors stay visible.
+export function stripColors(text: string): string {
+  return text.replace(/\x1b\[[0-9;:]*m/g, "");
+}

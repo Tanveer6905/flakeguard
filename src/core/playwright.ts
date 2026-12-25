@@ -1,4 +1,4 @@
-import { nonempty, reject } from "./diagnostics.js";
+import { nonempty, reject, stripColors } from "./diagnostics.js";
 import { complexity, reportBudget } from "./limits.js";
 import type { RawAttempt, RawTest } from "./triage.js";
 
@@ -24,8 +24,8 @@ function optional(value: unknown): string {
 }
 
 function message(error: Entry): string {
-  return [optional(error.type), optional(error.message) || optional(error.value) || optional(error.stack)]
-    .filter(Boolean).join(" ");
+  return stripColors([optional(error.type), optional(error.message) || optional(error.value) || optional(error.stack)]
+    .filter(Boolean).join(" "));
 }
 
 function attempt(result: Entry, ordinal: number): RawAttempt {

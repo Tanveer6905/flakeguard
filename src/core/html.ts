@@ -11,6 +11,8 @@ export interface NodeInfo {
   parent?: NodeInfo;
   position: number;
   tag: string;
+  cssTag: string;
+  cssAttrs: ReadonlyMap<string, string>;
   html: boolean;
   attr: (key: string) => string;
   has: (key: string) => boolean;
@@ -24,6 +26,10 @@ export interface NodeInfo {
 
 export function normalize(value: string): string {
   return value.replace(/\s+/g, " ").trim();
+}
+
+export function foldAscii(value: string): string {
+  return value.replace(/[A-Z]/g, c => c.toLowerCase());
 }
 
 function roleOf(element: Element, attr: NodeInfo["attr"]): string {
@@ -87,9 +93,13 @@ export function snapshot(html: string, field: string, warnings: Diagnostic[]): N
     const { element, parent, position, depth } = stack.pop()!;
     const attrs = new Map(element.attrs.map(a => [a.name, a.value]));
     const attr = (key: string) => attrs.get(key) ?? "";
+    const isHtml = element.namespaceURI === "http://www.w3.org/1999/xhtml";
     const node: NodeInfo = {
       index: nodes.length, parent, position, tag: element.tagName, attr, has: key => attrs.has(key),
-      html: element.namespaceURI === "http://www.w3.org/1999/xhtml",
+      html: isHtml,
+      // parse5 restores SVG casing. Chromium folds CSS names in HTML documents.
+      cssTag: isHtml ? element.tagName : foldAscii(element.tagName),
+      cssAttrs: isHtml ? attrs : new Map(element.attrs.map(a => [foldAscii(a.name), a.value])),
       role: roleOf(element, attr), name: "", label: "",
       uniqueId: "",
       stableTestId: stable(attr("data-testid")) ? attr("data-testid") : "",
