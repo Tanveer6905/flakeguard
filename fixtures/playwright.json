@@ -1,0 +1,27 @@
+{
+  "suites": [{
+    "title": "shop", "file": "checkout.spec.ts",
+    "specs": [{
+      "id": "pay", "title": "submit order",
+      "tests": [
+        {
+          "projectName": "chromium", "expectedStatus": "passed", "status": "flaky",
+          "results": [
+            { "retry": 1, "status": "passed", "duration": 60 },
+            { "retry": 0, "status": "timedOut", "duration": 5000,
+              "errors": [{ "message": "Timeout waiting for locator('button')" }] }
+          ]
+        },
+        {
+          "projectName": "firefox", "status": "unexpected",
+          "results": [{ "status": "failed", "error": { "message": "ECONNRESET" } }]
+        }
+      ]
+    }],
+    "suites": [{
+      "title": "profile",
+      "specs": [{ "title": "edit email", "tests": [{ "results": [{ "status": "skipped" }] }] }]
+    }]
+  }],
+  "errors": []
+}

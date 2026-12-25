@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="shop" tests="4" browser="chromium">
+    <testcase classname="Cart" name="submit order" time="0.125">
+      <flakyFailure type="AssertionError" message="Expected success">
+        <stackTrace>CheckoutTest.java:20</stackTrace>
+        <system-out>no such element</system-out>
+      </flakyFailure>
+    </testcase>
+    <testcase name="load profile">
+      <error message="Timeout"/>
+      <rerunError message="Worker process exited"/>
+    </testcase>
+    <testsuite name="nested">
+      <testcase name="edit email"><skipped/></testcase>
+      <testcase name="edit email" time="1.5"/>
+    </testsuite>
+  </testsuite>
+</testsuites>
