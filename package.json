@@ -10,6 +10,8 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.web.json --noEmit",
     "pretest": "npm run --silent build:cli",
     "test": "vitest run",
+    "test:e2e": "playwright test",
+    "preview": "vite preview",
     "dev": "vite",
     "build": "npm run build:cli && npm run build:web",
     "build:cli": "tsc -p tsconfig.build.json",
@@ -28,6 +30,7 @@
     "saxes": "^6.0.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/node": "^24.0.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",

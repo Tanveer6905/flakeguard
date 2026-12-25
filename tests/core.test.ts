@@ -181,6 +181,17 @@ describe("drift healing", () => {
     expect(tied.candidates.every(c => !c.locators.length)).toBe(true);
   });
 
+  it("withholds a repair below 55 points or with only a five-point lead", () => {
+    const original = '<input name="q" placeholder="Find" aria-label="Search">';
+    const runnerUp = '<textarea name="q" placeholder="Find"></textarea>';
+    const weak = heal(original, runnerUp, css("input"));
+    expect(weak.candidates[0].identityScore).toBe(50);
+    expect(weak).toMatchObject({ status: "insufficient", verified: null });
+    const close = heal(original, '<input aria-label="Search">' + runnerUp, css("input"));
+    expect(close.candidates.slice(0, 2).map(t => t.identityScore)).toEqual([55, 50]);
+    expect(close).toMatchObject({ status: "ambiguous", verified: null });
+  });
+
   it("refuses weak evidence, conflicting roles and test IDs, and nonunique originals", () => {
     const old = '<button data-testid="x">Pay now</button>';
     for (const page of ['<a href="/" data-testid="x">Pay now</a>', '<button data-testid="y">Pay now</button>',
@@ -308,6 +319,43 @@ describe("JUnit report triage", () => {
     const { value } = success(junit(xml));
     expect(value.total).toBe(1);
     expect(value.tests[0].attempts).toMatchObject([{ errors: ["A", "B"], durationMs: null, cause: { category: "unknown" } }]);
+  });
+});
+
+describe("file encodings and line endings", () => {
+  const windowsText = (text: string) => "\uFEFF" + text.replace(/\r?\n/g, "\r\n");
+
+  it.each([
+    ["playwright-json", "playwright.json"],
+    ["junit-xml", "junit.xml"],
+  ] as const)("preserves %s outcomes, identities and errors across BOM and CRLF", (format, file) => {
+    const content = fixture(file).replace(/\r\n/g, "\n");
+    const expected = success(triageReport({ format, content }));
+    expect(triageReport({ format, content: windowsText(content) })).toEqual(expected);
+  });
+
+  it("keeps a BOM inside a JSON title and counts CRLF as a single line on parse failure", () => {
+    const text = report({ results: [{ status: "passed" }] }).replace('"case"', '"\uFEFFcase"');
+    expect(success(playwright(windowsText(text))).value.tests[0].title).toBe("\uFEFFcase");
+    expect(playwright(windowsText('{\n  "suites": [],\n  }'))).toMatchObject({
+      ok: false, diagnostics: [{ code: "PARSE_ERROR", line: 3, column: 3 }],
+    });
+  });
+
+  it("preserves the 55-point identity boundary through CRLF, nested text and non-breaking spaces", () => {
+    const old = windowsText('<!doctype html>\n<button id="old">Pay\n now</button>');
+    const next = windowsText('<!doctype html>\n<button data-testid="pay"><span>Pay&nbsp;\u00a0now</span></button>');
+    const result = heal(old, next, css("#old"));
+    expect(result.candidates[0].identityScore).toBe(55);
+    expect(result.verified?.outputs.css).toBe('[data-testid="pay"]');
+    expect(heal(old, next.replace("&nbsp;", "&amp;nbsp;"), css("#old")).status).toBe("insufficient");
+  });
+
+  it("does not treat undeclared HTML entities as valid XML", () => {
+    expect(junit('<testsuite><testcase name="A&nbsp;B"/></testsuite>')).toMatchObject({
+      ok: false, diagnostics: [{ code: "PARSE_ERROR" }],
+    });
+    expect(success(junit('<testsuite><testcase name="A&#160;B"/></testsuite>')).value.tests[0].title).toBe("A\u00a0B");
   });
 });
 

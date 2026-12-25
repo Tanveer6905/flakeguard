@@ -2,4 +2,7 @@ node_modules/
 dist/
 .npm-cache/
 coverage/
+test-results/
+playwright-report/
+blob-report/
 *.tsbuildinfo

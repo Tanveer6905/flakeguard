@@ -8,6 +8,12 @@ Run `npm ci` and `npm run dev`, then open the local URL printed by Vite. Choose 
 
 Use `npm run build:web` to build the static app and serve **`dist/web/`** as the site root. All assets use relative URLs. `npm run build:cli` emits the Node entry point under `dist/cli/` and its shared modules under `dist/core/`. `npm run build` builds both targets.
 
+## Verification
+
+Run `npm run typecheck` and `npm test` for the TypeScript checks and the Vitest core and CLI suites. Vitest excludes `e2e/`.
+
+After installing the project dependencies, run `npx playwright install chromium` once for the installed Playwright version. Then run `npm run test:e2e`. Playwright builds both targets and starts a fresh Vite production preview on `127.0.0.1:4173`. Keep that port free. The suite checks browser errors, clipboard output, malformed input and ten-run comparisons with the CLI.
+
 ## CLI
 
 Run `npm ci` to install dependencies. The npm script builds the CLI before each run. Use `--silent` to keep npm messages out of JSON output.

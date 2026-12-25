@@ -48,12 +48,18 @@ function normalizeResults(test: Entry): Pick<RawTest, "attempts" | "uncertainty"
   return { attempts: sorted.map(attempt) };
 }
 
-export function parsePlaywright(content: string) {
+export function parsePlaywright(raw: string) {
+  const content = raw.replace(/^\uFEFF/, "");
   let parsed: unknown;
   try {
     parsed = JSON.parse(content);
   } catch (error) {
-    const match = /position (\d+)/.exec(String(error));
+    const message = String(error);
+    const match = /in JSON at position (\d+)/.exec(message);
+    // Some engines include only a snippet. Do not invent a location at EOF.
+    if (!match && !message.includes("Unexpected end of JSON input")) {
+      reject("content", "PARSE_ERROR", "Malformed Playwright JSON.");
+    }
     const end = match ? Number(match[1]) : content.length;
     const lines = content.slice(0, end).split(/\r\n?|\n/);
     reject("content", "PARSE_ERROR", "Malformed Playwright JSON.", {

@@ -14,7 +14,7 @@
 | 3. Build | 2026-12-26 | Slice 1 — [Core engine](../src/core/index.ts), [fixtures](../fixtures/), and [tests](../tests/core.test.ts) | GPT-6 (Codex) · Medium | Implement the agreed scoring, healing, gate, and report contracts and verify their boundaries with fixtures. | `npm run typecheck` passed with 0 errors. `npm test` passed 80/80 tests in 1 file with 0 failures, 0 skipped, and 0 todo. `npm run build` passed for the core. |
 | 3. Build | 2026-12-26 | Slice 2 — [CLI and gate runner](../src/cli/index.ts) and [integration tests](../tests/cli.test.ts) | GPT-6 (Codex) · Medium | Adapt the existing core to Node file and stdin inputs and verify output streams and exit codes in separate processes. | `npm run typecheck` passed with 0 errors. `npm test` passed 107/107 tests across 2 files, including 27 CLI tests, with 0 failures, 0 skipped, and 0 todo. `npm run build` passed. |
 | 3. Build | 2026-12-26 | Slice 3 — [Static React web app](../src/web/main.tsx), four presets and [Vite build](../vite.config.ts) | GPT-6 (Codex) · Medium | Wire both workspaces to the existing core, present verified results and diagnostics, and isolate the browser build from the CLI. | `npm run typecheck` passed with 0 errors. `npm test` passed 107/107 tests in 2 files with 0 skipped. `npm run build` produced both targets. `npm run dev` started successfully. |
-| 4. Test / Verify | | Unit, boundary, and Playwright E2E tests | | | |
+| 4. Test / Verify | 2026-12-26 | [Boundary tests](../tests/core.test.ts) and [Chromium E2E](../e2e/flakeguard.spec.ts) against the production preview | GPT-6 (Codex) · Medium | Translate the planned acceptance cases into repeatable browser and unit tests and compare browser results with CLI output. | Vitest 113/113 passed (86 core, 27 CLI). Playwright Chromium 16/16 passed. Total 129/129 with 0 failures and 0 skipped. Typecheck and build passed. |
 | 5. Review | | Codex Code Review findings & fixes | | | |
 | 6. Debug / Harden | | Real bug reproduction, root-cause fix, hardening | | | |
 | 7. Ship / Deploy | | Vercel live deploy + post-deploy E2E verification | | | |
@@ -53,3 +53,18 @@ The npm script and the `flakeguard` bin invoke the compiled CLI. Integration tes
 The selector drift preset scored 43/100 and returned a unique place-order test ID. The hash and whitespace preset scored 15/100 and recovered the pay button. Checked the score breakdown, XPath input and Playwright copy feedback.
 
 Both report presets displayed cause groups and attempt histories. Loading the JUnit fixture from a file selected XML and yielded one passed, one flaky, one unresolved and one skipped test. Blank input, malformed JSON and malformed XML cleared previous results and displayed inline diagnostics.
+
+## Stage 4 — Test / Verify
+
+| Command | Verified result |
+| --- | --- |
+| `npm run typecheck` | Both TypeScript checks passed with 0 errors, including the E2E suite and runner configurations. |
+| `npm test` | Vitest passed 113 tests across 2 files with 0 failures, 0 skipped and 0 todo. [Vitest configuration](../vitest.config.ts) excludes the Playwright folder. |
+| `npm run build` | Both the Node CLI and static site built successfully. |
+| `npm run test:e2e` | [Playwright configuration](../playwright.config.ts) built a fresh production preview on port 4173. All 16 Chromium tests passed with 0 skipped, 0 browser console errors and 0 uncaught page errors. |
+
+The browser suite checked all four presets, clipboard text for Playwright, Selenium Java and CSS, and the intended element using the shared CSS in Chromium. It covered quoted values, non-breaking spaces, ambiguous matches, malformed input and recovery. Selenium Java was checked as generated text, without a Java runtime.
+
+After page load, the browser ran offline for 10 runs per fixture scenario against 10 CLI runs each. Both checkout and profile snapshot pairs agreed on scores, match counts, warnings and ranked replacements. Playwright JSON and JUnit XML agreed on summary counts, warnings, record order, outcomes and attempt order.
+
+Boundary tests reproduced a leading UTF-8 BOM failure in pasted Playwright JSON. The shared JSON and HTML parsers now handle the leading marker and the XML parser already accepts it. Tests also cover CRLF, entity decoding and the identity score and lead boundaries. JSON diagnostics omit an unknown error location instead of guessing the end of the file.

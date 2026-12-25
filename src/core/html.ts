@@ -56,7 +56,7 @@ function text(element: Element): string {
 
 export function snapshot(html: string, field: string, warnings: Diagnostic[]): NodeInfo[] {
   if (!nonempty(html)) reject(field, "EMPTY_INPUT", "Supply an HTML snapshot.");
-  const document = parse(html, {
+  const document = parse(html.replace(/^\uFEFF/, ""), {
     sourceCodeLocationInfo: true,
     onParseError(error) {
       if (error.code !== "missing-doctype") warnings.push({

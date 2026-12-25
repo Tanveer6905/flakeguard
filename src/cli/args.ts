@@ -42,7 +42,7 @@ function locator(value: string, kind?: string, name?: string): Locator {
 }
 
 function read(path: string): string {
-  return readFileSync(path === "-" ? 0 : path, "utf8").replace(/^\uFEFF/, "");
+  return readFileSync(path === "-" ? 0 : path, "utf8");
 }
 
 export function parseCommand([command, ...args]: string[]): Command {
