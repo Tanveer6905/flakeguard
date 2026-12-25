@@ -2,14 +2,14 @@
 
 ## Project Overview
 - **Live URL:** (add in Stage 7)
-- **GitHub Repo:** (add your public repo URL)
+- **GitHub Repo:** https://github.com/Tanveer6905/flakeguard
 - **Core Stack:** TypeScript, Node.js, Vite + React, Vitest, Playwright, GitHub Actions
 
 ## Model & Reasoning-Effort Log
 
 | Stage | Date | Task Summary | Model & Reasoning Effort | Why This Level Was Chosen | Verified Output / Commit |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1. Understand | | Problem framing, user flows, edge cases, non-goals | | | |
+| 1. Understand | 2026-12-25 | Problem framing, user flows, edge cases, non-goals | GPT-6 (Codex) · High | Ambiguous matches and incomplete retry histories require careful criteria to prevent incorrect repairs and false flaky labels. | [docs/01-understand.md](01-understand.md) |
 | 2. Plan | | Architecture, data contracts, scoring spec, milestones | | | |
 | 3. Build | | Core engine, Web UI, CLI slices | | | |
 | 4. Test / Verify | | Unit, boundary, and Playwright E2E tests | | | |
