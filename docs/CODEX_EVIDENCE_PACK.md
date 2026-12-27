@@ -1,7 +1,7 @@
 ﻿# FlakeGuard — Codex Evidence Pack
 
 ## Project Overview
-- **Live URL:** (add in Stage 7)
+- **Live URL:** [https://flakeguard.vercel.app](https://flakeguard.vercel.app)
 - **GitHub Repo:** https://github.com/Tanveer6905/flakeguard
 - **Core Stack:** TypeScript, Node.js, Vite + React, Vitest, Playwright, GitHub Actions
 
@@ -16,9 +16,9 @@
 | 3. Build | 2026-12-26 | Slice 3 — [Static React web app](../src/web/main.tsx), four presets and [Vite build](../vite.config.ts) | GPT-6 (Codex) · Medium | Wire both workspaces to the existing core, present verified results and diagnostics, and isolate the browser build from the CLI. | `npm run typecheck` passed with 0 errors. `npm test` passed 107/107 tests in 2 files with 0 skipped. `npm run build` produced both targets. `npm run dev` started successfully. |
 | 4. Test / Verify | 2026-12-26 | [Boundary tests](../tests/core.test.ts) and [Chromium E2E](../e2e/flakeguard.spec.ts) against the production preview | GPT-6 (Codex) · Medium | Translate the planned acceptance cases into repeatable browser and unit tests and compare browser results with CLI output. | Vitest 113/113 passed (86 core, 27 CLI). Playwright Chromium 16/16 passed. Total 129/129 with 0 failures and 0 skipped. Typecheck and build passed. |
 | 5. Review | 2026-12-26 | [Adversarial review and fixes](05-review.md) across core, CLI and web | GPT-6 (Codex) · High | Stepped up from Medium to trace untrusted input through parsing and rendering, challenge gate and healing decisions, and verify asynchronous browser behavior. | Fixed 14 findings (4 High, 8 Medium, 2 Low), 0 deferred. Typecheck and build passed. Vitest 126/126 and Playwright Chromium 23/23 passed, 149/149 total with 0 failures and 0 skipped. |
-| 6. Debug / Harden | | Real bug reproduction, root-cause fix, hardening | | | |
-| 7. Ship / Deploy | | Vercel live deploy + post-deploy E2E verification | | | |
-| 8. Automate | | GitHub Actions CI + reusable project Codex skill | | | |
+| 6. Debug / Harden | 2026-12-26 | [Stress probes, D01–D05 fixes, React error boundary and timings](06-debug-harden.md) | GPT-6 (Codex) · High | Trace failures across parsing, browser matching and React lifecycle events, then check deterministic results as inputs grow. | Typecheck and build passed. Vitest 138/138 and Chromium 28/28 passed. |
+| 7. Ship / Deploy | 2026-12-26 | Vercel deployment at [https://flakeguard.vercel.app](https://flakeguard.vercel.app) | Not recorded | Deployment details supplied by the project owner. | Stage 8 reachability check returned HTTP 200 and the title “FlakeGuard · Selector Auditor”. Browser suite results below cover the local production preview. |
+| 8. Automate | 2026-12-27 | [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) and [`.codex/skills/flakeguard-check/SKILL.md`](../.codex/skills/flakeguard-check/SKILL.md) | GPT-6 (Codex) · Medium | Wire existing checks into CI, capture browser failures and verify repeatable CLI examples without changing scoring policy. | Local typecheck and build passed. Vitest 138/138 and Chromium 28/28 passed with 0 skipped. CI mode generated the HTML report. Hosted [workflow runs](https://github.com/Tanveer6905/flakeguard/actions/workflows/ci.yml) remain unverified. |
 
 ## Stage 3 — Slice 1 verification
 
@@ -68,4 +68,9 @@ The browser suite checked all four presets, clipboard text for Playwright, Selen
 After page load, the browser ran offline for 10 runs per fixture scenario against 10 CLI runs each. Both checkout and profile snapshot pairs agreed on scores, match counts, warnings and ranked replacements. Playwright JSON and JUnit XML agreed on summary counts, warnings, record order, outcomes and attempt order.
 
 Boundary tests reproduced a leading UTF-8 BOM failure in pasted Playwright JSON. The shared JSON and HTML parsers now handle the leading marker and the XML parser already accepts it. Tests also cover CRLF, entity decoding and the identity score and lead boundaries. JSON diagnostics omit an unknown error location instead of guessing the end of the file.
-| 6. Debug / Harden | 2026-12-26 | Stress probes, D01-D05 root-cause fixes, React Error Boundary, perf check | GPT-6 (Codex) — High | High reasoning for adversarial debugging, edge-case triage, and resilience hardening | 138/138 Vitest, 28/28 E2E, `docs/06-debug-harden.md` |
+
+## Stage 8 — Automation verification
+
+The four local gates exited 0 on Windows x64 with Node v26.15.0. Running `npm run test:e2e` with `CI=true` created `playwright-report/index.html`. The workflow targets Ubuntu and Node 22. It uploads the report and available traces only when a step fails. The hosted runner and artifact upload were not exercised locally.
+
+The skill’s checkout audit scored the old selector 15/100 and verified `[data-testid="pay"]`. Each triage fixture returned one flaky test. The CLI gate passed the unique test ID at 100/100 with exit 0, rejected the low-scoring class and duplicate buttons with exit 1, and returned exit 2 for invalid CSS.

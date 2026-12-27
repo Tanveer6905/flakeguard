@@ -5,7 +5,7 @@ const baseURL = "http://127.0.0.1:4173";
 export default defineConfig({
   testDir: "./e2e",
   forbidOnly: true,
-  reporter: "list",
+  reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   projects: [{ name: "chromium", use: { browserName: "chromium" } }],
   use: {
     baseURL,

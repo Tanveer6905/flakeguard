@@ -1,5 +1,9 @@
 ﻿# FlakeGuard
 
+[![CI](https://github.com/Tanveer6905/flakeguard/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Tanveer6905/flakeguard/actions/workflows/ci.yml)
+
+[Open FlakeGuard](https://flakeguard.vercel.app) · [GitHub repository](https://github.com/Tanveer6905/flakeguard)
+
 FlakeGuard checks selector stability against saved HTML and summarizes Playwright JSON and JUnit XML reports locally.
 
 ## Static web app
@@ -10,9 +14,22 @@ Use `npm run build:web` to build the static app and serve **`dist/web/`** as the
 
 ## Verification
 
-Run `npm run typecheck` and `npm test` for the TypeScript checks and the Vitest core and CLI suites. Vitest excludes `e2e/`.
+The [CI workflow](.github/workflows/ci.yml) runs on pull requests and pushes to `main`. It installs locked dependencies on Ubuntu with Node 22. To reproduce the checks locally, use Node 22.12 or later on the 22.x line and run these commands from the repository root.
 
-After installing the project dependencies, run `npx playwright install chromium` once for the installed Playwright version. Then run `npm run test:e2e`. Playwright builds both targets and starts a fresh Vite production preview on `127.0.0.1:4173`. Keep that port free. The suite checks browser errors, clipboard output, malformed input and ten-run comparisons with the CLI.
+```sh
+npm ci
+npm run typecheck
+npm test
+npm run build
+npx playwright install --with-deps chromium
+npm run test:e2e
+```
+
+Vitest runs the core and CLI suites and excludes `e2e/`. Playwright rebuilds both targets and starts a fresh production preview on `127.0.0.1:4173`. Keep that port free. On a workstation with browser dependencies already installed, `npx playwright install chromium` is sufficient for the browser installation step.
+
+If browser tests fail, download `playwright-failure` from the [workflow run](https://github.com/Tanveer6905/flakeguard/actions/workflows/ci.yml). CI uploads the HTML report and available traces only on failure and retains them for seven days. After extracting the artifact, run `npx playwright show-report playwright-report` from its root. Failures before the browser suite may have no report.
+
+The [flakeguard-check skill](.codex/skills/flakeguard-check/SKILL.md) gives Codex fixture commands and expected gate outcomes.
 
 ## CLI
 
